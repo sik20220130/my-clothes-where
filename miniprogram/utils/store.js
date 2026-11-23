@@ -30,6 +30,10 @@ let writeChain = Promise.resolve();
 let uploadActive = 0;
 const uploadQueue = [];
 
+const DEFAULT_NICKNAME = '衣橱主人';
+const DEFAULT_AVATAR = '/assets/avatar/default.png';
+const NICKNAME_MAX = 10;
+
 function createDefaultState() {
   return {
     items: [],
@@ -37,10 +41,26 @@ function createDefaultState() {
     looks: [],
     lookFavorites: [],
     members: [],
+    // 个人资料：旧数据无 profile 时按默认昵称与内置头像展示
+    profile: { nickname: DEFAULT_NICKNAME, avatar: DEFAULT_AVATAR, updatedAt: 0 },
+    // 是否通过「载入示例数据」写入过示例，仅用于标记，不参与业务排序
+    demoLoaded: false,
     // 删除墓碑：id → 删除时间戳，防止云端旧数据在合并时把已删除记录复活
     deleted: { items: {}, wardrobes: {}, looks: {}, members: {} },
     onboardingDone: false,
     updatedAt: 0
+  };
+}
+
+// 个人资料归一：昵称 trim 后兜底默认值，头像非字符串按默认图
+function normalizeProfile(raw) {
+  const source = raw && typeof raw === 'object' ? raw : {};
+  const nickname = typeof source.nickname === 'string' ? source.nickname.trim() : '';
+  const avatar = typeof source.avatar === 'string' ? source.avatar : '';
+  return {
+    nickname: nickname ? nickname.slice(0, NICKNAME_MAX) : DEFAULT_NICKNAME,
+    avatar: avatar || DEFAULT_AVATAR,
+    updatedAt: Number(source.updatedAt) || 0
   };
 }
 
@@ -89,6 +109,8 @@ function normalizeState(raw) {
     looks: Array.isArray(source.looks) ? source.looks.map(normalizeLook) : [],
     lookFavorites: Array.isArray(source.lookFavorites) ? source.lookFavorites : [],
     members: Array.isArray(source.members) ? source.members.map(normalizeRecord) : [],
+    profile: normalizeProfile(source.profile),
+    demoLoaded: source.demoLoaded === true,
     deleted: normalizeDeleted(source.deleted),
     onboardingDone: source.onboardingDone === true,
     updatedAt: Number(source.updatedAt) || 0
@@ -115,6 +137,8 @@ function saveLocal() {
       looks: cache.looks,
       lookFavorites: cache.lookFavorites,
       members: cache.members,
+      profile: cache.profile,
+      demoLoaded: cache.demoLoaded === true,
       deleted: cache.deleted,
       onboardingDone: cache.onboardingDone === true,
       updatedAt: cache.updatedAt
@@ -199,6 +223,8 @@ function pushCloud() {
     looks: cache.looks,
     lookFavorites: cache.lookFavorites,
     members: cache.members,
+    profile: cache.profile,
+    demoLoaded: cache.demoLoaded === true,
     deleted: cache.deleted,
     onboardingDone: cache.onboardingDone === true,
     updatedAt: cache.updatedAt
@@ -353,6 +379,13 @@ function filterDeleted(list, deleted) {
 
 function mergeStates(local, remote) {
   const deleted = mergeDeleted(local.deleted, remote.deleted);
+  // 资料跟随 updatedAt 较新的一端，避免旧设备把新头像/昵称覆盖回去
+  const localProfile = normalizeProfile(local.profile);
+  const remoteProfile = normalizeProfile(remote.profile);
+  const profile =
+    localProfile.updatedAt > remoteProfile.updatedAt ? localProfile : remoteProfile;
+  // 示例标记跟随整份数据较新的一端
+  const preferLocal = (local.updatedAt || 0) >= (remote.updatedAt || 0);
   const state = {
     items: filterDeleted(mergeById(local.items, remote.items), deleted.items),
     wardrobes: filterDeleted(mergeById(local.wardrobes, remote.wardrobes), deleted.wardrobes),
@@ -361,6 +394,8 @@ function mergeStates(local, remote) {
     lookFavorites: Array.from(
       new Set((remote.lookFavorites || []).concat(local.lookFavorites || []))
     ),
+    profile,
+    demoLoaded: preferLocal ? local.demoLoaded === true : remote.demoLoaded === true,
     deleted,
     // 任一端已完成引导即视为完成，避免旧设备把状态改回 false
     onboardingDone: local.onboardingDone === true || remote.onboardingDone === true,
@@ -412,15 +447,20 @@ function init() {
         const doc = res.data && res.data[0];
         cloudState = 'ready';
         if (!doc) {
-          // 云端无记录：本地有数据或已完成引导才推送，全新空态不写云
+          // 云端无记录：本地有数据、已完成引导或改过资料才推送，全新空态不写云
           if (!cache) cache = createDefaultState();
-          return hasData(cache) || cache.onboardingDone === true ? pushCloud() : false;
+          return hasData(cache) ||
+            cache.onboardingDone === true ||
+            (cache.profile && cache.profile.updatedAt > 0)
+            ? pushCloud()
+            : false;
         }
         docId = doc._id;
         const remote = normalizeState(doc);
         if (!cache) cache = createDefaultState();
-        // 本机没有任何数据且无删除墓碑：直接以云端为准，但引导完成标记取或
-        if (!hasData(cache) && !hasTombstones(cache)) {
+        // 本机没有任何数据、无删除墓碑且未改过资料：直接以云端为准，但引导完成标记取或
+        const localProfileTouched = !!(cache.profile && cache.profile.updatedAt > 0);
+        if (!hasData(cache) && !hasTombstones(cache) && !localProfileTouched) {
           cache = Object.assign({}, remote, {
             onboardingDone: remote.onboardingDone === true || cache.onboardingDone === true
           });
@@ -461,10 +501,10 @@ function isCloudReady() {
   return cloudState === 'ready';
 }
 
-// 新手引导是否需要展示：未完成过且没有任何单品
+// 新手引导是否需要展示：只要未完成过就展示一次，不再看单品数量
 function isOnboardingNeeded() {
   const data = getData();
-  return data.onboardingDone !== true && data.items.length === 0;
+  return data.onboardingDone !== true;
 }
 
 // 完成新手引导：写入标记并同步云端（空数据也会写入，保证换设备不重复引导）
@@ -656,6 +696,21 @@ function migrateLocalImages() {
 
 function getState() {
   return getData();
+}
+
+// 保存个人资料：昵称必填由页面校验，此处兜底保留原昵称；头像为空时保留原头像
+function setProfile(nickname, avatar) {
+  const data = getData();
+  const prev = normalizeProfile(data.profile);
+  const rawName = typeof nickname === 'string' ? nickname.trim().slice(0, NICKNAME_MAX) : '';
+  const nextAvatar = typeof avatar === 'string' && avatar ? avatar : prev.avatar;
+  data.profile = {
+    nickname: rawName || prev.nickname,
+    avatar: nextAvatar || DEFAULT_AVATAR,
+    updatedAt: Date.now()
+  };
+  persist();
+  return data.profile;
 }
 
 // 喜欢的单品优先展示，其余按加入时间倒序
@@ -1007,38 +1062,32 @@ function nameKey(value) {
 }
 
 // 名称留空时生成「我的衣橱N」/「我的搭配N」：从 1 起取首个未被占用的编号
-function resolveName(list, input, prefix, excludeId) {
+// 名称允许重复，不做唯一性校验、不拦截同名保存
+function resolveName(list, input, prefix) {
   const raw = String(input || '').trim().slice(0, NAME_MAX);
   let name = raw;
   if (!name) {
-    const used = new Set(
-      (list || [])
-        .filter((entry) => entry.id !== excludeId)
-        .map((entry) => nameKey(entry.name))
-    );
+    const used = new Set((list || []).map((entry) => nameKey(entry.name)));
     let index = 1;
     while (used.has(nameKey(`${prefix}${index}`))) {
       index += 1;
     }
     name = `${prefix}${index}`;
   }
-  const taken = (list || []).some(
-    (entry) => entry.id !== excludeId && nameKey(entry.name) === nameKey(name)
-  );
-  return { ok: !taken, name };
+  return { ok: true, name };
 }
 
-// 衣橱名称：去首尾空格，留空自动命名，忽略大小写查重（编辑排除自身）
-function resolveWardrobeName(input, excludeId) {
-  return resolveName(getData().wardrobes, input, '我的衣橱', excludeId);
+// 衣橱名称：去首尾空格，留空自动命名
+function resolveWardrobeName(input) {
+  return resolveName(getData().wardrobes, input, '我的衣橱');
 }
 
 // 搭配名称：规则同衣橱
-function resolveLookName(input, excludeId) {
-  return resolveName(getData().looks, input, '我的搭配', excludeId);
+function resolveLookName(input) {
+  return resolveName(getData().looks, input, '我的搭配');
 }
 
-// 载入内置示例数据：唯一写入示例数据的入口
+// 载入内置示例数据：唯一写入示例数据的入口，写入成功置 demoLoaded
 function loadSampleData() {
   const now = Date.now();
   cache = {
@@ -1053,11 +1102,75 @@ function loadSampleData() {
     looks: [],
     lookFavorites: [],
     members: [],
+    profile: normalizeProfile(cache && cache.profile),
+    demoLoaded: true,
     deleted: createDefaultState().deleted,
+    onboardingDone: cache ? cache.onboardingDone === true : false,
     updatedAt: now
   };
   saveLocal();
   return persist();
+}
+
+// 内置示例 id：单品 c-1001~c-1013、衣橱 w-1001~w-1003
+function isSampleId(id, prefix, min, max) {
+  const matched = new RegExp(`^${prefix}-(\\d+)$`).exec(String(id || ''));
+  if (!matched) return false;
+  const value = Number(matched[1]);
+  return value >= min && value <= max;
+}
+
+function isSampleItemId(id) {
+  return isSampleId(id, 'c', 1001, 1013);
+}
+
+function isSampleWardrobeId(id) {
+  return isSampleId(id, 'w', 1001, 1003);
+}
+
+// 是否仍存在内置示例数据：设置页据此显示「移除示例数据」入口
+function hasSampleData() {
+  const data = getData();
+  return (
+    (data.items || []).some((item) => isSampleItemId(item.id)) ||
+    (data.wardrobes || []).some((cabinet) => isSampleWardrobeId(cabinet.id))
+  );
+}
+
+// 移除示例数据：只删示例单品与示例衣橱，并从搭配 itemIds 移除引用；自建数据一律不动
+function removeSampleData() {
+  const data = getData();
+  const removedItemIds = (data.items || [])
+    .filter((item) => isSampleItemId(item.id))
+    .map((item) => item.id);
+  const removedSet = new Set(removedItemIds);
+  const removedWardrobes = (data.wardrobes || []).filter((cabinet) =>
+    isSampleWardrobeId(cabinet.id)
+  );
+
+  removedItemIds.forEach((id) => markDeleted('items', id));
+  removedWardrobes.forEach((cabinet) => markDeleted('wardrobes', cabinet.id));
+
+  data.items = (data.items || []).filter((item) => !removedSet.has(item.id));
+  data.wardrobes = (data.wardrobes || []).filter(
+    (cabinet) => !isSampleWardrobeId(cabinet.id)
+  );
+  // 搭配只清理指向示例单品的槽位，不足 2 件的搭配按失效处理但不自动删除
+  if (removedSet.size > 0) {
+    data.looks = (data.looks || []).map((look) => {
+      const itemIds = (look.itemIds || []).filter((id) => !removedSet.has(id));
+      if (itemIds.length === (look.itemIds || []).length) {
+        return look;
+      }
+      return touch(Object.assign({}, look, { itemIds }));
+    });
+  }
+  data.demoLoaded = false;
+  persist();
+  return {
+    removedItems: removedItemIds.length,
+    removedWardrobes: removedWardrobes.length
+  };
 }
 
 // 清空单品、搭配与收藏，保留衣橱和家庭成员
@@ -1239,6 +1352,7 @@ module.exports = {
   completeOnboarding,
   isLocalImagePath,
   getState,
+  setProfile,
   getSortedItems,
   addItem,
   updateItem,
@@ -1266,6 +1380,8 @@ module.exports = {
   resolveWardrobeName,
   resolveLookName,
   loadSampleData,
+  hasSampleData,
+  removeSampleData,
   clearItems,
   clearAll,
   submitFeedback

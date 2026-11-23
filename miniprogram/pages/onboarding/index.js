@@ -5,7 +5,7 @@ const CARDS = [
     type: 'home',
     page: '首页',
     title: '一眼看到衣橱概况',
-    desc: '本月新增、分类结构和常穿单品都在这里，点卡片直接进详情。'
+    desc: '我的搭配都在这里，喜欢的会排在前面，点卡片直接进详情。'
   },
   {
     type: 'wardrobe',

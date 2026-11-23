@@ -97,12 +97,8 @@ Page({
   handleSave() {
     if (this.saving) return;
     const { id, isEdit, cover, name, location, isShared } = this.data;
-    // 名称可留空：留空自动命名「我的衣橱N」，重名（忽略大小写与首尾空格）拦截
-    const resolved = store.resolveWardrobeName(name, id);
-    if (!resolved.ok) {
-      wx.showToast({ title: '已存在同名衣橱', icon: 'none' });
-      return;
-    }
+    // 名称可留空：留空自动命名「我的衣橱N」；名称允许重复，不做同名拦截
+    const resolved = store.resolveWardrobeName(name);
     this.saving = true;
     const trimmedName = resolved.name;
     const cabinet = {

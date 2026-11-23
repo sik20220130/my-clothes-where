@@ -191,27 +191,17 @@ Page({
     if (this.saving) return;
     const { name, category, image, seasons, brand, note, wardrobeId, colorIndex, wardrobes } = this.data;
     if (!name.trim()) {
-      wx.showToast({ title: '请填写单品名称', icon: 'none' });
+      wx.showToast({ title: '请填写名称', icon: 'none' });
       return;
     }
     if (!category) {
-      wx.showToast({ title: '请选择单品分类', icon: 'none' });
+      wx.showToast({ title: '请选择分类', icon: 'none' });
       return;
     }
 
     const targetWardrobeId = wardrobeId || (wardrobes[0] ? wardrobes[0].id : '');
     if (!targetWardrobeId) {
-      wx.showModal({
-        title: '先创建一个衣橱',
-        content: '单品需要归入衣橱，创建衣橱后再回来保存。',
-        confirmText: '去创建',
-        confirmColor: '#7b5bd6',
-        success(res) {
-          if (res.confirm) {
-            wx.navigateTo({ url: '/pages/add-wardrobe/index' });
-          }
-        }
-      });
+      wx.showToast({ title: '请选择衣橱', icon: 'none' });
       return;
     }
 

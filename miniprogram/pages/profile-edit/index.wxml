@@ -1,0 +1,44 @@
+<view class="page">
+  <view class="avatarSection">
+    <view class="avatarWrap" bindtap="toggleAvatarMenu">
+      <image class="avatar" src="{{avatar}}" mode="aspectFill" binderror="handleAvatarError" />
+      <view class="avatarMask">
+        <text class="avatarMaskText">更换</text>
+      </view>
+    </view>
+    <text class="avatarHint">点击更换头像</text>
+  </view>
+
+  <view class="formCard">
+    <text class="fieldLabel">昵称</text>
+    <input
+      class="nameInput"
+      type="nickname"
+      value="{{nickname}}"
+      maxlength="-1"
+      placeholder="请输入昵称"
+      placeholder-class="namePlaceholder"
+      bindinput="handleNicknameInput"
+    />
+    <text class="counter">{{nicknameCount}}/10</text>
+  </view>
+
+  <view class="saveBtn {{!canSave ? 'saveBtnDisabled' : ''}}" bindtap="handleSave">
+    <text class="saveText">保存</text>
+  </view>
+
+  <view class="sheetMask" wx:if="{{showAvatarMenu}}" bindtap="closeAvatarMenu"></view>
+  <view class="sheet" wx:if="{{showAvatarMenu}}">
+    <button class="sheetItem" open-type="chooseAvatar" bindchooseavatar="handleChooseAvatar">
+      用微信头像
+    </button>
+    <view class="sheetItem" bindtap="chooseFromAlbum">从相册选择</view>
+    <view class="sheetItem sheetCancel" bindtap="closeAvatarMenu">取消</view>
+  </view>
+
+  <privacy-popup
+    show="{{showPrivacy}}"
+    bind:agree="handlePrivacyAgree"
+    bind:disagree="handlePrivacyDisagree"
+  />
+</view>

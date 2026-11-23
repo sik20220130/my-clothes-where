@@ -2,7 +2,7 @@
 // 意见反馈提交云函数
 // 职责：服务端校验 + 联系方式 AES-256-GCM 加密 + 写入 feedback 集合
 // 密钥来源：云函数环境变量 FEEDBACK_AES_KEY（64 位 hex，即 32 字节）
-// 集合权限：仅管理端可读写（客户端不可直接读写）
+// 集合权限：仅创建者可读写（云函数写入时显式写 _openid）
 // ============================================
 
 const cloud = require('wx-server-sdk');
@@ -99,7 +99,7 @@ exports.main = async (event) => {
   try {
     const recent = await db
       .collection(COLLECTION)
-      .where({ openid, contentHash })
+      .where({ _openid: openid, contentHash })
       .orderBy('createdAt', 'desc')
       .limit(1)
       .get();
@@ -113,7 +113,8 @@ exports.main = async (event) => {
   }
 
   const data = {
-    openid,
+    // 云函数写入不会自动注入 _openid，此处显式写入以配合「仅创建者可读写」权限
+    _openid: openid,
     type,
     content,
     contentHash,

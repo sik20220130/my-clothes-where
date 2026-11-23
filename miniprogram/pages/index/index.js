@@ -61,7 +61,7 @@ Page({
     this.refresh();
   },
 
-  // 首次进入：未完成引导且没有单品时展示教学卡片
+  // 首次进入：只要未完成引导就展示教学卡片，不再看单品数量
   maybeShowOnboarding() {
     if (this.onboardingChecked) return;
     this.onboardingChecked = true;

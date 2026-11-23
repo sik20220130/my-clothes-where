@@ -25,6 +25,7 @@
 }
 
 .profileInfo {
+  flex: 1;
   margin-left: 24rpx;
   min-width: 0;
 }
@@ -34,6 +35,23 @@
   font-size: 36rpx;
   font-weight: 700;
   color: #ffffff;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.summary {
+  display: block;
+  margin-top: 8rpx;
+  font-size: 24rpx;
+  color: rgba(255, 255, 255, 0.86);
+}
+
+.profileArrow {
+  margin-left: 16rpx;
+  font-size: 40rpx;
+  color: rgba(255, 255, 255, 0.82);
+  line-height: 1;
 }
 
 .statsRow {

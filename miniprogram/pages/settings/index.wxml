@@ -11,14 +11,6 @@
   </view>
 
   <view class="group">
-    <view class="row" bindtap="handleOnboarding">
-      <view class="rowIconWrap"><view class="rowIcon mw-icon mw-icon-sparkle"></view></view>
-      <view class="rowText">
-        <text class="rowTitle">新手引导</text>
-        <text class="rowDesc">重看 4 张功能教学卡片</text>
-      </view>
-      <text class="rowArrow">›</text>
-    </view>
     <view class="row" bindtap="handlePrivacy">
       <view class="rowIconWrap"><view class="rowIcon mw-icon mw-icon-info"></view></view>
       <view class="rowText">
@@ -35,25 +27,25 @@
       </view>
       <text class="rowArrow">›</text>
     </view>
-    <view class="row rowLast" bindtap="handleDeleteAll">
+    <view class="row" wx:if="{{showSample}}" bindtap="handleRemoveSample">
+      <view class="rowIconWrap"><view class="rowIcon mw-icon mw-icon-sparkle"></view></view>
+      <view class="rowText">
+        <text class="rowTitle">移除示例数据</text>
+        <text class="rowDesc">删除内置示例衣橱与单品，自建内容保留</text>
+      </view>
+      <text class="rowArrow">›</text>
+    </view>
+    <view class="row {{showSample ? '' : 'rowLast'}}" bindtap="handleDeleteAll">
       <view class="rowIconWrap"><view class="rowIcon mw-icon mw-icon-trash"></view></view>
       <view class="rowText">
         <text class="rowTitle rowTitleDanger">删除全部数据</text>
-        <text class="rowDesc">清除本地、云端记录与云存储图片</text>
+        <text class="rowDesc">所有单品、衣橱、搭配与资料都会被清除</text>
       </view>
       <text class="rowArrow">›</text>
     </view>
   </view>
 
   <view class="group">
-    <view class="row" bindtap="handleFeedback">
-      <view class="rowIconWrap"><view class="rowIcon mw-icon mw-icon-info"></view></view>
-      <view class="rowText">
-        <text class="rowTitle">意见反馈</text>
-        <text class="rowDesc">功能建议与问题报错，帮助我们把衣橱做得更好</text>
-      </view>
-      <text class="rowArrow">›</text>
-    </view>
     <view class="row rowLast" bindtap="handleAbout">
       <view class="rowIconWrap"><view class="rowIcon mw-icon mw-icon-info"></view></view>
       <view class="rowText">
@@ -63,6 +55,4 @@
       <text class="rowArrow">›</text>
     </view>
   </view>
-
-  <text class="footer">数据已通过微信云开发同步，换设备登录也能看到你的衣橱</text>
 </view>

@@ -3,31 +3,41 @@ const store = require('../../utils/store');
 const AVATAR = '/assets/avatar/default.png';
 
 const MENU_LIST = [
-  { key: 'favorites', icon: 'heart', label: '我喜欢的单品', desc: '喜欢的衣物在衣橱里优先展示' },
-  { key: 'wardrobe', icon: 'hanger', label: '衣橱管理', desc: '拍照上传、整理与转移单品' },
-  { key: 'settings', icon: 'gear', label: '设置', desc: '数据管理与关于' }
+  { key: 'favorites', icon: 'heart', label: '我喜欢的单品' },
+  { key: 'wardrobe', icon: 'hanger', label: '衣橱管理' },
+  { key: 'onboarding', icon: 'sparkle', label: '新手引导' },
+  { key: 'feedback', icon: 'info', label: '意见反馈' },
+  { key: 'settings', icon: 'gear', label: '设置' }
 ];
 
 Page({
   data: {
     avatar: AVATAR,
-    menuList: MENU_LIST,
-    stats: [
-      { label: '衣橱单品', value: 0 },
-      { label: '衣橱数量', value: 0 },
-      { label: '我的搭配', value: 0 }
-    ]
+    nickname: '衣橱主人',
+    summary: '0 件单品 · 0 套搭配',
+    menuList: MENU_LIST
   },
 
   onShow() {
     const state = store.getState();
+    const profile = state.profile || {};
     this.setData({
-      stats: [
-        { label: '衣橱单品', value: state.items.length },
-        { label: '衣橱数量', value: state.wardrobes.length },
-        { label: '我的搭配', value: state.looks.length }
-      ]
+      avatar: profile.avatar || AVATAR,
+      nickname: profile.nickname || '衣橱主人',
+      summary: `${state.items.length} 件单品 · ${state.looks.length} 套搭配`
     });
+  },
+
+  // 资料区整体可点，进入编辑资料页
+  handleProfile() {
+    wx.navigateTo({ url: '/pages/profile-edit/index' });
+  },
+
+  // 本地头像失效时回落内置默认头像，避免破图
+  handleAvatarError() {
+    if (this.data.avatar !== AVATAR) {
+      this.setData({ avatar: AVATAR });
+    }
   },
 
   handleMenu(event) {
@@ -41,15 +51,14 @@ Page({
       wx.navigateTo({ url: '/pages/wardrobe-manage/index' });
       return;
     }
+    if (key === 'onboarding') {
+      wx.navigateTo({ url: '/pages/onboarding/index?preview=1' });
+      return;
+    }
+    if (key === 'feedback') {
+      wx.navigateTo({ url: '/pages/feedback/index' });
+      return;
+    }
     wx.navigateTo({ url: '/pages/settings/index' });
-  },
-
-  handleAbout() {
-    wx.showModal({
-      title: '关于我的衣服在哪',
-      content: '我的衣服在哪（简称：衣服在哪）v1.0.0\n衣物收纳、搭配记录与多衣橱管理，一站式打理你的衣橱。',
-      showCancel: false,
-      confirmText: '知道啦'
-    });
   }
 });

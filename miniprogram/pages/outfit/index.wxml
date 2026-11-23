@@ -19,7 +19,7 @@
     wx:else
     illustration="outfit-empty"
     title="还没有搭配"
-    description="{{canBuild ? '把喜欢的单品组合成一套搭配吧。' : '先收纳至少 2 件单品，再把它们组合成一套搭配。'}}"
+    description="{{canBuild ? '挑几件常穿的单品，组合成你的第一套搭配。' : '先收纳至少 2 件单品，再把它们组合成一套搭配。'}}"
     action-text="{{canBuild ? '新建搭配' : '去添加单品'}}"
     bind:action="handleEmptyAction"
   />

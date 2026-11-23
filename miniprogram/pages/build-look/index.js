@@ -160,15 +160,8 @@ Page({
       return;
     }
 
-    // 名称可留空：留空自动命名「我的搭配N」，重名（忽略大小写与首尾空格）拦截
-    const resolved = store.resolveLookName(
-      this.data.lookName,
-      this.editingLook ? this.editingLook.id : ''
-    );
-    if (!resolved.ok) {
-      wx.showToast({ title: '已存在同名搭配', icon: 'none' });
-      return;
-    }
+    // 名称可留空：留空自动命名「我的搭配N」；名称允许重复，不做同名拦截
+    const resolved = store.resolveLookName(this.data.lookName);
     const name = resolved.name;
     const itemIds = selectedItems.map((item) => item.id);
     const cover = this.data.cover;

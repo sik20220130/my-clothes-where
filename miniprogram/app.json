@@ -15,6 +15,7 @@
     "pages/settings/index",
     "pages/onboarding/index",
     "pages/feedback/index",
+    "pages/profile-edit/index",
     "pages/image-crop/index"
   ],
   "window": {

@@ -1,8 +1,7 @@
 // ============================================
 // 图片裁切页（R15 / R20）
 // 取景框固定，图片可拖动 / 双指缩放，导出 JPEG 质量 80
-// 单品 3:4（1200 × 1600）、衣橱封面 15:8（1600 × 853）、搭配封面 4:5（1280 × 1600）
-// ============================================
+// 单品 3:4（1200 × 1600）、衣橱封面 15:8（1600 × 853）、搭配封面 4:5（1280 × 1600）、头像 1:1（512 × 512）
 
 const PRE_SCALE_LIMIT = 2400;
 const BOTTOM_BAR_HEIGHT = 96;
@@ -10,13 +9,15 @@ const BOTTOM_BAR_HEIGHT = 96;
 const OUTPUT_SIZE = {
   item: { width: 1200, height: 1600 },
   cover: { width: 1600, height: 853 },
-  look: { width: 1280, height: 1600 }
+  look: { width: 1280, height: 1600 },
+  avatar: { width: 512, height: 512 }
 };
 
 const FRAME_RATIO = {
   item: 3 / 4,
   cover: 15 / 8,
-  look: 4 / 5
+  look: 4 / 5,
+  avatar: 1
 };
 
 Page({
