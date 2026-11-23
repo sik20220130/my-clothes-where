@@ -44,12 +44,14 @@ Page({
   },
 
   handleDelete(event) {
+    if (this.deleting) return;
     const { id, name, count } = event.currentTarget.dataset;
     const state = store.getState();
     if (state.wardrobes.length <= 1) {
       wx.showToast({ title: '至少保留一个衣橱', icon: 'none' });
       return;
     }
+    this.deleting = true;
     const target = store.getTransferTarget(id);
     const content =
       count > 0 && target
@@ -61,13 +63,17 @@ Page({
       confirmText: '删除',
       confirmColor: '#f53f3f',
       success: (res) => {
-        if (!res.confirm) return;
+        if (!res.confirm) {
+          this.deleting = false;
+          return;
+        }
         const result = store.removeWardrobe(id);
         if (!result.ok) {
           wx.showToast({
             title: result.reason === 'last' ? '至少保留一个衣橱' : '衣橱不存在',
             icon: 'none'
           });
+          this.deleting = false;
           return;
         }
         wx.showToast({
@@ -75,6 +81,10 @@ Page({
           icon: 'none'
         });
         this.refresh();
+        this.deleting = false;
+      },
+      fail: () => {
+        this.deleting = false;
       }
     });
   }

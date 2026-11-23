@@ -1,16 +1,24 @@
 .page {
-  min-height: 100vh;
-  padding-bottom: 48rpx;
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  overflow: hidden;
   background: #f7f4fc;
+}
+
+/* 区块 1–3 固定区 */
+.top {
+  flex-shrink: 0;
 }
 
 .header {
   position: relative;
-  padding: 32rpx 32rpx 150rpx;
+  padding: 28rpx 32rpx 40rpx;
   background: linear-gradient(135deg, #7b5bd6 0%, #9b7ff0 55%, #ffa9be 100%);
-  border-radius: 0 0 48rpx 48rpx;
+  border-radius: 0 0 40rpx 40rpx;
   overflow: hidden;
 }
+
 .header::after {
   content: "";
   position: absolute;
@@ -37,7 +45,7 @@
 }
 
 .greeting {
-  font-size: 40rpx;
+  font-size: 44rpx;
   font-weight: 700;
   color: #ffffff;
   line-height: 1.3;
@@ -64,139 +72,11 @@
   display: block;
 }
 
-.body {
-  position: relative;
-  z-index: 2;
-  margin-top: -116rpx;
-  padding: 0 32rpx;
-}
-
-.hero {
-  position: relative;
-  height: 380rpx;
-  border-radius: 20rpx;
-  overflow: hidden;
-  box-shadow: 0 8rpx 28rpx rgba(123, 91, 214, 0.24);
-}
-
-.heroImage {
-  position: absolute;
-  left: 0;
-  top: 0;
-  width: 100%;
-  height: 100%;
-}
-
-.heroMask {
-  position: absolute;
-  left: 0;
-  top: 0;
-  width: 100%;
-  height: 100%;
-  background: linear-gradient(180deg, rgba(43, 36, 64, 0) 30%, rgba(43, 36, 64, 0.72) 100%);
-}
-
-.heroContent {
-  position: absolute;
-  left: 32rpx;
-  right: 32rpx;
-  bottom: 32rpx;
-}
-
-.heroBadge {
-  display: inline-flex;
-  align-items: center;
-  padding: 6rpx 18rpx;
-  border-radius: 999rpx;
-  background: rgba(255, 255, 255, 0.22);
-}
-
-.heroBadgeText {
-  font-size: 22rpx;
-  color: #ffffff;
-  white-space: nowrap;
-}
-
-.heroTitle {
-  display: block;
-  margin-top: 16rpx;
-  font-size: 36rpx;
-  font-weight: 700;
-  color: #ffffff;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.heroTags {
-  display: flex;
-  flex-wrap: wrap;
-  margin-top: 8rpx;
-}
-
-.heroTag {
-  margin-right: 16rpx;
-  font-size: 22rpx;
-  color: rgba(255, 255, 255, 0.9);
-  white-space: nowrap;
-}
-
-.heroActions {
-  display: flex;
-  justify-content: flex-end;
-  margin-top: 24rpx;
-}
-
-.heroBtnGhost {
-  height: 64rpx;
-  padding: 0 32rpx;
-  border-radius: 48rpx;
-  border: 1rpx solid rgba(123, 91, 214, 0.3);
-  background: rgba(255, 255, 255, 0.72);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  margin-right: 16rpx;
-  transition: all 0.25s ease;
-}
-.heroBtnGhost:active {
-  opacity: 0.88;
-  transform: scale(0.98);
-}
-
-.heroBtnGhostText {
-  font-size: 24rpx;
-  color: #7b5bd6;
-  font-weight: 500;
-  white-space: nowrap;
-}
-
-.heroBtn {
-  height: 64rpx;
-  padding: 0 32rpx;
-  border-radius: 48rpx;
-  background: linear-gradient(135deg, #7b5bd6 0%, #a189ec 100%);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  transition: all 0.25s ease;
-}
-.heroBtn:active {
-  opacity: 0.9;
-  transform: scale(0.98);
-}
-
-.heroBtnText {
-  font-size: 24rpx;
-  color: #ffffff;
-  font-weight: 500;
-  white-space: nowrap;
-}
-
+/* 快捷入口 */
 .quickCard {
   display: flex;
   align-items: center;
-  margin-top: 24rpx;
+  margin: 20rpx 32rpx 0;
   padding: 24rpx 8rpx;
   background: #ffffff;
   border-radius: 20rpx;
@@ -210,17 +90,17 @@
   align-items: center;
   transition: all 0.25s ease;
 }
+
 .quickItem:active {
   opacity: 0.88;
   transform: scale(0.96);
 }
 
-.quickEmojiWrap {
+.quickIconWrap {
   width: 88rpx;
   height: 88rpx;
   border-radius: 50%;
   background: linear-gradient(135deg, #f3edff 0%, #ffe9f1 100%);
-  box-shadow: inset 0 0 0 1rpx rgba(123, 91, 214, 0.12), 0 4rpx 12rpx rgba(123, 91, 214, 0.1);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -239,104 +119,115 @@
   white-space: nowrap;
 }
 
-.statsCard {
+/* 统计条（单行） */
+.statsBar {
   display: flex;
   align-items: center;
-  margin-top: 24rpx;
-  padding: 32rpx 0;
+  justify-content: space-between;
+  margin: 16rpx 32rpx 0;
+  padding: 22rpx 28rpx;
   background: #ffffff;
   border-radius: 20rpx;
   box-shadow: 0 2rpx 12rpx rgba(0, 0, 0, 0.08);
 }
 
-.statItem {
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
+.statsBar:active {
+  opacity: 0.9;
 }
 
-.statValue {
-  font-size: 36rpx;
-  font-weight: 700;
+.statsText {
+  display: flex;
+  align-items: baseline;
+  min-width: 0;
+}
+
+.statsNum {
+  font-size: 32rpx;
+  font-weight: 600;
   color: #7b5bd6;
 }
 
-.statLabel {
-  margin-top: 6rpx;
-  font-size: 22rpx;
+.statsLabel {
+  font-size: 26rpx;
+  font-weight: 400;
+  color: #6b6480;
+}
+
+.statsMore {
+  flex-shrink: 0;
+  margin-left: 16rpx;
+  font-size: 24rpx;
   color: #9c95b0;
   white-space: nowrap;
 }
 
-.statDivider {
-  width: 1rpx;
-  height: 56rpx;
-  background: #f4f0fb;
+/* 区块 4：我的搭配 */
+.looksSection {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  margin-top: 24rpx;
+  padding: 0 32rpx;
 }
 
-.recentSection {
-  margin-top: 40rpx;
-}
-
-.recentHeader {
+.looksHeader {
+  flex-shrink: 0;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  margin-bottom: 20rpx;
+  margin-bottom: 16rpx;
 }
 
-.recentTitle {
-  font-size: 30rpx;
-  font-weight: 700;
-  color: #2b2440;
+.looksTitle {
+  font-size: 36rpx;
+  font-weight: 600;
+  color: #2f2a3d;
 }
 
-.recentMore {
+.looksMore {
   font-size: 24rpx;
-  color: #9c95b0;
+  color: #7b5bd6;
 }
 
-.recentScroll {
-  white-space: nowrap;
+.looksBody {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
 }
 
-.recentCard {
-  display: inline-block;
-  width: 180rpx;
-  margin-right: 20rpx;
-  vertical-align: top;
+.lookScroll {
+  height: 100%;
 }
 
-.recentImage {
-  display: block;
-  width: 180rpx;
-  height: 220rpx;
-  border-radius: 16rpx;
-  background: #f0ebf8;
-}
-
-.recentName {
-  display: block;
-  margin-top: 10rpx;
-  font-size: 24rpx;
-  color: #2b2440;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.section {
-  margin-top: 48rpx;
-}
-
-.inspirationGrid {
+.grid {
   display: flex;
   flex-wrap: wrap;
-  justify-content: space-between;
+  margin: 0 -8rpx;
 }
 
 .gridItem {
-  width: calc(50% - 12rpx);
-  margin-bottom: 24rpx;
+  width: 33.333%;
+  padding: 0 8rpx;
+  margin-bottom: 16rpx;
+}
+
+.lookScroll .grid {
+  padding-bottom: 32rpx;
+}
+
+/* 骨架卡 */
+.skeletonCover {
+  width: 100%;
+  padding-top: 125%;
+  border-radius: 16rpx;
+  background: linear-gradient(100deg, #f1ecfa 0%, #f8f5fd 50%, #f1ecfa 100%);
+}
+
+.skeletonName {
+  width: 70%;
+  height: 28rpx;
+  margin-top: 12rpx;
+  border-radius: 8rpx;
+  background: #f1ecfa;
 }

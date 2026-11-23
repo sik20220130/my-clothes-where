@@ -46,6 +46,8 @@ Page({
   onLoad(options) {
     const editingId = options.id || '';
     const state = store.getState();
+    // 草稿 id 只生成一次：连续点击保存时按 id 幂等，不产生重复单品
+    this.draftId = `c-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
     const editingItem = editingId ? state.items.find((item) => item.id === editingId) : null;
 
     if (editingItem) {
@@ -82,6 +84,8 @@ Page({
 
   chooseImage(event) {
     const source = event.currentTarget.dataset.source;
+    if (this.choosing) return;
+    this.choosing = true;
     const that = this;
     wx.chooseMedia({
       count: 1,
@@ -89,12 +93,14 @@ Page({
       sourceType: [source],
       sizeType: ['compressed'],
       success(res) {
+        that.choosing = false;
         if (res.tempFiles && res.tempFiles.length > 0) {
           // 选图后必须进入裁切页，不允许跳过直接上传
           that.openCrop(res.tempFiles[0].tempFilePath);
         }
       },
       fail(error) {
+        that.choosing = false;
         console.error('[AddClothing] 获取照片失败:', error);
         wx.showToast({ title: '未获取到照片，可手动填写保存', icon: 'none' });
       }
@@ -182,6 +188,7 @@ Page({
   },
 
   handleSave() {
+    if (this.saving) return;
     const { name, category, image, seasons, brand, note, wardrobeId, colorIndex, wardrobes } = this.data;
     if (!name.trim()) {
       wx.showToast({ title: '请填写单品名称', icon: 'none' });
@@ -210,11 +217,15 @@ Page({
 
     const color = COLOR_OPTIONS[colorIndex];
     const editingItem = this.editingItem;
+    // 保存未完成前展示加载动画，避免重复提交
+    this.saving = true;
+    wx.showLoading({ title: editingItem ? '保存中' : '添加中', mask: true });
     store.saveImage(image).then((savedImage) => {
+      wx.hideLoading();
       const finalImage = savedImage || DEFAULT_IMAGES[category];
       const pending = store.isLocalImagePath(finalImage);
       const payload = {
-        id: editingItem ? editingItem.id : `c-${Date.now()}`,
+        id: editingItem ? editingItem.id : this.draftId,
         name: name.trim(),
         category,
         color: color.name,
@@ -242,6 +253,11 @@ Page({
         wx.showToast({ title: '已加入衣橱', icon: 'success', duration: 800 });
       }
       setTimeout(() => wx.navigateBack(), 800);
+    }).catch((error) => {
+      console.error('[AddClothing] 保存失败:', error);
+      wx.hideLoading();
+      this.saving = false;
+      wx.showToast({ title: '保存失败，请重试', icon: 'none' });
     });
   }
 });

@@ -1,4 +1,21 @@
 <view class="page">
+  <view class="coverCard">
+    <view class="coverBox" bindtap="chooseCover">
+      <image class="coverImage" wx:if="{{cover}}" src="{{cover}}" mode="aspectFill" />
+      <block wx:else>
+        <view class="coverAddIcon mw-icon mw-icon-camera"></view>
+        <text class="coverAddText">添加封面</text>
+      </block>
+      <view class="coverOverlay" wx:if="{{cover}}">
+        <text class="coverOverlayText">更换封面</text>
+      </view>
+    </view>
+    <view class="coverTip">
+      <text class="coverTipTitle">搭配封面</text>
+      <text class="coverTipDesc">不设置时，会自动从这套搭配里挑一张图片作为封面</text>
+    </view>
+  </view>
+
   <view class="boardCard">
     <view class="boardHeader">
       <text class="boardTitle">搭配画板</text>

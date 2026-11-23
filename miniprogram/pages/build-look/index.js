@@ -14,15 +14,19 @@ Page({
     slots: SLOTS,
     activeSlot: 'top',
     lookName: '',
+    cover: '',
     boardSlots: [],
     selectedCount: 0,
     pickerItems: [],
-    saveDisabled: true
+    saveDisabled: true,
+    saving: false
   },
 
   onLoad(options) {
     this.items = store.getSortedItems();
     this.selected = {};
+    // 草稿 id 只生成一次：连续点击保存时按 id 幂等，不产生重复搭配
+    this.draftId = `look-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
     const editingLook = options && options.id ? store.getLook(options.id) : null;
     if (editingLook) {
       this.editingLook = editingLook;
@@ -36,7 +40,8 @@ Page({
         }
       });
       this.setData({
-        lookName: editingLook.name === '我的搭配' ? '' : editingLook.name
+        lookName: editingLook.name || '',
+        cover: editingLook.cover || ''
       });
     }
     this.syncView();
@@ -106,7 +111,45 @@ Page({
     this.setData({ lookName: event.detail.value });
   },
 
+  // 添加/更换封面：拍照或相册 → 4:5 裁切 → 回填
+  chooseCover() {
+    if (this.choosing) return;
+    this.choosing = true;
+    const that = this;
+    wx.chooseMedia({
+      count: 1,
+      mediaType: ['image'],
+      sourceType: ['album', 'camera'],
+      sizeType: ['compressed'],
+      success(res) {
+        that.choosing = false;
+        if (res.tempFiles && res.tempFiles.length > 0) {
+          that.openCrop(res.tempFiles[0].tempFilePath);
+        }
+      },
+      fail(error) {
+        that.choosing = false;
+        console.error('[BuildLook] 获取封面照片失败:', error);
+      }
+    });
+  },
+
+  openCrop(src) {
+    const that = this;
+    wx.navigateTo({
+      url: `/pages/image-crop/index?mode=look&src=${encodeURIComponent(src)}`,
+      events: {
+        cropResult(payload) {
+          if (payload && payload.path) {
+            that.setData({ cover: payload.path });
+          }
+        }
+      }
+    });
+  },
+
   handleSave() {
+    if (this.data.saving) return;
     const selectedItems = SLOTS.map((slot) => this.selected[slot.key])
       .filter(Boolean)
       .map((id) => this.items.find((item) => item.id === id))
@@ -117,21 +160,57 @@ Page({
       return;
     }
 
-    const name = this.data.lookName.trim() || '我的搭配';
-    const itemIds = selectedItems.map((item) => item.id);
-
-    if (this.editingLook) {
-      store.updateLook({ id: this.editingLook.id, name, itemIds });
-      wx.showToast({ title: '搭配已更新', icon: 'success', duration: 800 });
-    } else {
-      store.addLook({
-        id: `look-${Date.now()}`,
-        name,
-        itemIds,
-        createdAt: formatYMD()
-      });
-      wx.showToast({ title: '搭配已保存', icon: 'success', duration: 800 });
+    // 名称可留空：留空自动命名「我的搭配N」，重名（忽略大小写与首尾空格）拦截
+    const resolved = store.resolveLookName(
+      this.data.lookName,
+      this.editingLook ? this.editingLook.id : ''
+    );
+    if (!resolved.ok) {
+      wx.showToast({ title: '已存在同名搭配', icon: 'none' });
+      return;
     }
-    setTimeout(() => wx.navigateBack(), 800);
+    const name = resolved.name;
+    const itemIds = selectedItems.map((item) => item.id);
+    const cover = this.data.cover;
+
+    // 校验通过后立即锁定按钮并展示加载动画，避免网络慢时连续点击重复写入
+    this.setData({ saving: true });
+    wx.showLoading({ title: '保存中', mask: true });
+
+    const finalize = (finalCover) => {
+      wx.hideLoading();
+      if (this.editingLook) {
+        store.updateLook({ id: this.editingLook.id, name, itemIds, cover: finalCover });
+        wx.showToast({ title: '搭配已更新', icon: 'success', duration: 800 });
+      } else {
+        store.addLook({
+          id: this.draftId,
+          name,
+          itemIds,
+          cover: finalCover,
+          createdAt: formatYMD()
+        });
+        wx.showToast({ title: '搭配已保存', icon: 'success', duration: 800 });
+      }
+      setTimeout(() => wx.navigateBack(), 800);
+    };
+
+    // 本地封面先走压缩上传队列，失败则保留本地路径并标记未同步
+    if (cover && store.isLocalImagePath(cover)) {
+      store
+        .saveImage(cover)
+        .then((saved) => {
+          finalize(saved || cover);
+        })
+        .catch((error) => {
+          console.error('[BuildLook] 保存失败:', error);
+          wx.hideLoading();
+          this.setData({ saving: false });
+          wx.showToast({ title: '保存失败，请重试', icon: 'none' });
+        });
+      return;
+    }
+
+    finalize(cover || '');
   }
 });

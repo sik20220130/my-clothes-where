@@ -5,11 +5,98 @@
 }
 
 .boardCard {
-  margin-top: 0;
+  margin-top: 24rpx;
   padding: 32rpx;
   background: #ffffff;
   border-radius: 20rpx;
   box-shadow: 0 2rpx 12rpx rgba(0, 0, 0, 0.08);
+}
+
+/* 封面区（R20） */
+.coverCard {
+  display: flex;
+  align-items: center;
+  padding: 24rpx;
+  background: #ffffff;
+  border-radius: 20rpx;
+  box-shadow: 0 2rpx 12rpx rgba(0, 0, 0, 0.08);
+}
+
+.coverBox {
+  position: relative;
+  width: 176rpx;
+  height: 220rpx;
+  flex-shrink: 0;
+  border-radius: 16rpx;
+  overflow: hidden;
+  border: 2rpx dashed #d9d3e8;
+  background: #f7f4fc;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+}
+
+.coverBox:active {
+  opacity: 0.86;
+}
+
+.coverImage {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.coverAddIcon {
+  width: 44rpx;
+  height: 44rpx;
+  color: #b3a8d6;
+}
+
+.coverAddText {
+  margin-top: 10rpx;
+  font-size: 24rpx;
+  color: #9c95b0;
+}
+
+.coverOverlay {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  padding: 12rpx 0;
+  background: rgba(43, 36, 64, 0.5);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.coverOverlayText {
+  font-size: 22rpx;
+  color: #ffffff;
+}
+
+.coverTip {
+  flex: 1;
+  min-width: 0;
+  margin-left: 24rpx;
+}
+
+.coverTipTitle {
+  display: block;
+  font-size: 28rpx;
+  font-weight: 600;
+  color: #2b2440;
+}
+
+.coverTipDesc {
+  display: block;
+  margin-top: 8rpx;
+  font-size: 22rpx;
+  color: #9c95b0;
+  line-height: 1.6;
 }
 
 .boardHeader {

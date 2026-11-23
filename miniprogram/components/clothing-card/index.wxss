@@ -61,7 +61,6 @@
 .fav-icon {
   width: 30rpx;
   height: 30rpx;
-  color: #9c95b0;
 }
 
 .info {
@@ -100,8 +99,6 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-
-.fav-icon-active{color:#7b5bd6;}
 
 .syncBadge {
   position: absolute;

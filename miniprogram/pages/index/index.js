@@ -1,5 +1,6 @@
 const store = require('../../utils/store');
-const { greeting, formatMD, weekLabel, monthPrefix } = require('../../utils/date');
+const { pickLookCover, FALLBACK_COVER } = require('../../utils/look');
+const { greeting, formatMD, weekLabel } = require('../../utils/date');
 
 const AVATAR = '/assets/avatar/default.png';
 
@@ -9,19 +10,21 @@ const QUICK_ENTRIES = [
   { key: 'outfit', icon: 'sparkle', label: '我的搭配' }
 ];
 
+// 云端未就绪时的骨架卡数量
+const SKELETON_LIST = [0, 1, 2, 3, 4, 5];
+
 Page({
   data: {
     avatar: AVATAR,
     greeting: '',
     todayText: '',
     quickEntries: QUICK_ENTRIES,
-    stats: {
-      total: 0,
-      monthly: 0,
-      wardrobeCount: 0
-    },
-    recentItems: [],
-    isEmpty: true
+    totalCount: 0,
+    wardrobeCount: 0,
+    lookCards: [],
+    isEmpty: true,
+    loading: true,
+    skeletonList: SKELETON_LIST
   },
 
   onLoad() {
@@ -30,6 +33,32 @@ Page({
       todayText: `${formatMD()} ${weekLabel()}`
     });
     this.maybeShowOnboarding();
+  },
+
+  onShow() {
+    this.refresh();
+    this.watchCloudReady();
+  },
+
+  // 云端数据未就绪时搭配区展示骨架卡，就绪后自动刷新
+  watchCloudReady() {
+    if (this.readyHooked) return;
+    this.readyHooked = true;
+    const app = getApp();
+    const ready = app.globalData && app.globalData.readyPromise;
+    if (ready && typeof ready.then === 'function') {
+      ready.then(
+        () => this.handleCloudSettled(),
+        () => this.handleCloudSettled()
+      );
+      return;
+    }
+    this.handleCloudSettled();
+  },
+
+  handleCloudSettled() {
+    this.cloudSettled = true;
+    this.refresh();
   },
 
   // 首次进入：未完成引导且没有单品时展示教学卡片
@@ -50,53 +79,74 @@ Page({
     setTimeout(check, 300);
   },
 
-  onShow() {
-    this.refreshStats();
-  },
-
-  refreshStats() {
+  refresh() {
+    if (store.isCloudReady()) {
+      this.cloudSettled = true;
+    }
     const state = store.getState();
-    const items = state.items;
-    const prefix = monthPrefix();
-    const recentItems = items
-      .slice()
-      .sort((a, b) => String(b.addedAt).localeCompare(String(a.addedAt)))
-      .slice(0, 6);
+    const items = store.getSortedItems();
+    const lookCards = store.getSortedLooks().map((look) => ({
+      id: look.id,
+      name: look.name,
+      favorite: look.favorite === true,
+      cover: pickLookCover(look, items),
+      itemCount: (look.itemIds || []).length,
+      syncState: look.syncState
+    }));
 
     this.setData({
-      isEmpty: items.length === 0,
-      recentItems,
-      stats: {
-        total: items.length,
-        monthly: items.filter((item) => item.addedAt.indexOf(prefix) === 0).length,
-        wardrobeCount: state.wardrobes.length
-      }
+      totalCount: state.items.length,
+      wardrobeCount: state.wardrobes.length,
+      lookCards,
+      isEmpty: state.items.length === 0 && state.looks.length === 0,
+      loading: !this.cloudSettled
     });
   },
 
   handleQuickEntry(event) {
     const key = event.currentTarget.dataset.key;
     if (key === 'add') {
-      wx.navigateTo({ url: '/pages/add-clothing/index' });
+      this.goAdd();
       return;
     }
     if (key === 'wardrobe') {
-      wx.switchTab({ url: '/pages/wardrobe/index' });
+      this.goWardrobe();
       return;
     }
-    wx.switchTab({ url: '/pages/outfit/index' });
+    this.goOutfitTab();
   },
 
   goAdd() {
     wx.navigateTo({ url: '/pages/add-clothing/index' });
   },
 
-  goItemDetail(event) {
-    const { id } = event.currentTarget.dataset;
-    wx.navigateTo({ url: `/pages/clothing-detail/index?id=${id}` });
+  goLook(event) {
+    wx.navigateTo({ url: `/pages/outfit-detail/index?id=${event.detail.id}` });
   },
 
+  handleFavorite(event) {
+    store.toggleLookFavorite(event.detail.id);
+    this.refresh();
+  },
+
+  // 封面加载失败：降级到本地兜底封面
+  handleCoverError(event) {
+    const id = event.detail.id;
+    this.setData({
+      lookCards: this.data.lookCards.map((card) =>
+        card.id === id ? Object.assign({}, card, { cover: FALLBACK_COVER }) : card
+      )
+    });
+  },
+
+  goOutfitTab() {
+    wx.switchTab({ url: '/pages/outfit/index' });
+  },
+
+  // 统计条「查看全部」：切到衣橱并恢复「全部」筛选
   goWardrobe() {
+    const app = getApp();
+    app.globalData.wardrobeFilter = '__all__';
     wx.switchTab({ url: '/pages/wardrobe/index' });
   },
 

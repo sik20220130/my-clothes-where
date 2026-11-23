@@ -180,11 +180,6 @@
 .favFilterIcon {
   width: 40rpx;
   height: 40rpx;
-  color: #9c95b0;
-}
-
-.favFilterActive .favFilterIcon {
-  color: #7b5bd6;
 }
 
 .searchPlaceholder {

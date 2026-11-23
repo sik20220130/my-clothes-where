@@ -1,8 +1,11 @@
 const store = require('../../utils/store');
+const { pickLookCover, FALLBACK_COVER } = require('../../utils/look');
 
 Page({
   data: {
-    lookCards: []
+    lookCards: [],
+    itemCount: 0,
+    canBuild: false
   },
 
   onShow() {
@@ -11,23 +14,39 @@ Page({
 
   refresh() {
     const items = store.getSortedItems();
-    const looks = store.getState().looks;
+    const lookCards = store.getSortedLooks().map((look) => ({
+      id: look.id,
+      name: look.name,
+      favorite: look.favorite === true,
+      cover: pickLookCover(look, items),
+      itemCount: (look.itemIds || []).length,
+      syncState: look.syncState
+    }));
 
-    const lookCards = looks.map((look) => {
-      const images = look.itemIds
-        .map((itemId) => items.find((item) => item.id === itemId))
-        .filter(Boolean)
-        .slice(0, 3)
-        .map((item) => item.image);
-      return { id: look.id, name: look.name, images };
+    this.setData({
+      lookCards,
+      itemCount: items.length,
+      canBuild: items.length >= 2
     });
-
-    this.setData({ lookCards });
   },
 
   goLook(event) {
-    const { id } = event.currentTarget.dataset;
-    wx.navigateTo({ url: `/pages/outfit-detail/index?id=${id}` });
+    wx.navigateTo({ url: `/pages/outfit-detail/index?id=${event.detail.id}` });
+  },
+
+  handleFavorite(event) {
+    store.toggleLookFavorite(event.detail.id);
+    this.refresh();
+  },
+
+  // 封面加载失败：降级到本地兜底封面
+  handleCoverError(event) {
+    const id = event.detail.id;
+    this.setData({
+      lookCards: this.data.lookCards.map((card) =>
+        card.id === id ? Object.assign({}, card, { cover: FALLBACK_COVER }) : card
+      )
+    });
   },
 
   goBuildLook() {
@@ -38,22 +57,12 @@ Page({
     wx.navigateTo({ url: '/pages/add-clothing/index' });
   },
 
-  handleRemoveLook(event) {
-    const id = event.currentTarget.dataset.id;
-    const name = event.currentTarget.dataset.name;
-    const that = this;
-    wx.showModal({
-      title: '删除搭配',
-      content: `确定删除「${name}」吗？`,
-      confirmText: '删除',
-      confirmColor: '#f53f3f',
-      success(res) {
-        if (res.confirm) {
-          store.removeLook(id);
-          wx.showToast({ title: '已删除', icon: 'none' });
-          that.refresh();
-        }
-      }
-    });
+  // 空态按钮：单品不足 2 件去添加单品，否则直接新建搭配
+  handleEmptyAction() {
+    if (this.data.canBuild) {
+      this.goBuildLook();
+      return;
+    }
+    this.goAdd();
   }
 });

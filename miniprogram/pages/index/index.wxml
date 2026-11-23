@@ -1,17 +1,18 @@
 <view class="page">
-  <view class="header">
-    <view class="topRow">
-      <view class="greetWrap">
-        <text class="greeting">{{greeting}}，欢迎回来</text>
-        <text class="subText">{{todayText}} · 今天也要好好打扮</text>
-      </view>
-      <view class="avatarWrap" bindtap="goMine">
-        <image class="avatar" src="{{avatar}}" mode="aspectFill" />
+  <!-- 区块 1–3：固定不滚动 -->
+  <view class="top">
+    <view class="header">
+      <view class="topRow">
+        <view class="greetWrap">
+          <text class="greeting">{{greeting}}</text>
+          <text class="subText">{{todayText}} · 今天也要好好打扮</text>
+        </view>
+        <view class="avatarWrap" bindtap="goMine">
+          <image class="avatar" src="{{avatar}}" mode="aspectFill" />
+        </view>
       </view>
     </view>
-  </view>
 
-  <view class="body">
     <view class="quickCard">
       <view
         class="quickItem"
@@ -20,56 +21,70 @@
         data-key="{{item.key}}"
         bindtap="handleQuickEntry"
       >
-        <view class="quickEmojiWrap">
+        <view class="quickIconWrap">
           <view class="quickIcon mw-icon mw-icon-{{item.icon}}"></view>
         </view>
         <text class="quickLabel">{{item.label}}</text>
       </view>
     </view>
 
-    <view class="statsCard">
-      <view class="statItem">
-        <text class="statValue">{{stats.total}}</text>
-        <text class="statLabel">衣橱单品</text>
+    <view class="statsBar" bindtap="goWardrobe">
+      <view class="statsText">
+        <text class="statsNum">{{totalCount}}</text>
+        <text class="statsLabel"> 件单品 · </text>
+        <text class="statsNum">{{wardrobeCount}}</text>
+        <text class="statsLabel"> 个衣橱</text>
       </view>
-      <view class="statDivider"></view>
-      <view class="statItem">
-        <text class="statValue">{{stats.monthly}}</text>
-        <text class="statLabel">本月新增</text>
-      </view>
-      <view class="statDivider"></view>
-      <view class="statItem">
-        <text class="statValue">{{stats.wardrobeCount}}</text>
-        <text class="statLabel">衣橱数量</text>
-      </view>
+      <text class="statsMore">查看全部 ›</text>
+    </view>
+  </view>
+
+  <!-- 区块 4：我的搭配，占满剩余高度且只做内部纵向滚动 -->
+  <view class="looksSection">
+    <view class="looksHeader">
+      <text class="looksTitle">我的搭配</text>
+      <text class="looksMore" catchtap="goOutfitTab">去搭配 ›</text>
     </view>
 
-    <view class="recentSection" wx:if="{{!isEmpty}}">
-      <view class="recentHeader">
-        <text class="recentTitle">最近添加</text>
-        <text class="recentMore" bindtap="goWardrobe">查看全部 ›</text>
+    <view class="looksBody">
+      <view class="grid" wx:if="{{loading}}">
+        <view class="gridItem" wx:for="{{skeletonList}}" wx:key="*this">
+          <view class="skeletonCover"></view>
+          <view class="skeletonName"></view>
+        </view>
       </view>
-      <scroll-view class="recentScroll" scroll-x>
-        <view
-          class="recentCard"
-          wx:for="{{recentItems}}"
-          wx:key="id"
-          data-id="{{item.id}}"
-          bindtap="goItemDetail"
-        >
-          <image class="recentImage" src="{{item.image}}" mode="aspectFill" />
-          <text class="recentName">{{item.name}}</text>
+
+      <empty-state
+        wx:elif="{{isEmpty}}"
+        illustration="home-empty"
+        title="欢迎来到你的数字衣橱"
+        description="先收纳几件衣服，再来首页看看今天的搭配灵感。"
+        action-text="开始添加"
+        bind:action="goAdd"
+      />
+
+      <empty-state
+        wx:elif="{{lookCards.length === 0}}"
+        illustration="outfit-empty"
+        title="还没有搭配"
+        description="把喜欢的单品组合成一套搭配，之后就能在这里快速查看。"
+        action-text="去搭配"
+        bind:action="goOutfitTab"
+      />
+
+      <scroll-view wx:else class="lookScroll" scroll-y enhanced show-scrollbar="{{false}}">
+        <view class="grid">
+          <view class="gridItem" wx:for="{{lookCards}}" wx:key="id">
+            <look-card
+              look="{{item}}"
+              show-count="{{false}}"
+              bind:select="goLook"
+              bind:favorite="handleFavorite"
+              bind:covererror="handleCoverError"
+            />
+          </view>
         </view>
       </scroll-view>
     </view>
-
-    <empty-state
-      wx:if="{{isEmpty}}"
-      illustration="home-empty"
-      title="欢迎来到你的数字衣橱"
-      description="先添加几件衣服，首页会显示本月新增与常用入口。"
-      action-text="开始添加"
-      bind:action="goAdd"
-    />
   </view>
 </view>

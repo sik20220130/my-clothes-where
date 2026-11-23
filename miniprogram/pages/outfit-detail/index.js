@@ -1,13 +1,16 @@
-const { outfits } = require('../../data/outfits');
-const { SCENE_META } = require('../../utils/category');
 const store = require('../../utils/store');
+const { pickLookCover } = require('../../utils/look');
 
 Page({
   data: {
     notFound: false,
-    outfit: null,
-    sceneText: '',
-    isOwn: false
+    look: null,
+    title: '',
+    cover: '',
+    favorite: false,
+    pendingCover: false,
+    items: [],
+    validCount: 0
   },
 
   onLoad(options) {
@@ -19,71 +22,129 @@ Page({
   },
 
   refresh() {
-    const id = this.lookId;
-    const preset = outfits.find((item) => item.id === id);
-    if (preset) {
-      const meta = SCENE_META[preset.scene];
-      this.setData({
-        notFound: false,
-        isOwn: false,
-        sceneText: meta ? meta.label : '',
-        outfit: preset
-      });
-      return;
-    }
-
-    const look = store.getLook(id);
+    const look = store.getLook(this.lookId);
     if (!look) {
-      this.setData({ notFound: true, outfit: null, isOwn: false });
+      this.setData({ notFound: true, look: null });
       return;
     }
 
     const state = store.getState();
+    const byId = new Map(state.items.map((item) => [item.id, item]));
     const items = (look.itemIds || []).map((itemId) => {
-      const item = state.items.find((clothing) => clothing.id === itemId);
+      const item = byId.get(itemId);
       if (!item) {
         return { id: itemId, name: '单品已删除', image: '', missing: true };
       }
       return { id: item.id, name: item.name, image: item.image, missing: false };
     });
-    const validCount = items.filter((item) => !item.missing).length;
-    const firstImage = items.find((item) => item.image);
 
     this.setData({
       notFound: false,
-      isOwn: true,
-      sceneText: '我的搭配',
-      outfit: {
-        id: look.id,
-        title: look.name,
-        cover: firstImage ? firstImage.image : '/assets/demo/outfit-cover.png',
-        author: '我的搭配',
-        tags: [],
-        description: `这套搭配收录了 ${validCount} 件单品，创建于 ${look.createdAt}。`,
-        items
+      look: { id: look.id },
+      title: look.name,
+      cover: pickLookCover(look, state.items),
+      favorite: look.favorite === true,
+      pendingCover: look.syncState === 'pending' && !!look.cover,
+      items,
+      validCount: items.filter((item) => !item.missing).length
+    });
+  },
+
+  toggleFavorite() {
+    if (!this.data.look) return;
+    store.toggleLookFavorite(this.lookId);
+    this.refresh();
+  },
+
+  // 更换封面：拍照/相册 → 4:5 裁切 → 回填并上传
+  chooseCover() {
+    if (this.choosing) return;
+    this.choosing = true;
+    const that = this;
+    wx.chooseMedia({
+      count: 1,
+      mediaType: ['image'],
+      sourceType: ['album', 'camera'],
+      sizeType: ['compressed'],
+      success(res) {
+        that.choosing = false;
+        if (res.tempFiles && res.tempFiles.length > 0) {
+          that.openCrop(res.tempFiles[0].tempFilePath);
+        }
+      },
+      fail(error) {
+        that.choosing = false;
+        console.error('[OutfitDetail] 获取封面照片失败:', error);
       }
     });
   },
 
+  openCrop(src) {
+    const that = this;
+    wx.navigateTo({
+      url: `/pages/image-crop/index?mode=look&src=${encodeURIComponent(src)}`,
+      events: {
+        cropResult(payload) {
+          if (payload && payload.path) {
+            that.applyCover(payload.path);
+          }
+        }
+      }
+    });
+  },
+
+  applyCover(localPath) {
+    if (this.uploadingCover) return;
+    this.uploadingCover = true;
+    const lookId = this.lookId;
+    // 先展示本地图并标记未同步，上传成功后再替换为云文件
+    store.setLookCover(lookId, localPath);
+    this.refresh();
+    wx.showLoading({ title: '上传中', mask: true });
+    store.saveImage(localPath).then((saved) => {
+      wx.hideLoading();
+      this.uploadingCover = false;
+      if (saved && saved !== localPath) {
+        store.setLookCover(lookId, saved);
+        this.refresh();
+        return;
+      }
+      wx.showToast({ title: '封面未同步，稍后自动重试', icon: 'none' });
+    });
+  },
+
+  goItem(event) {
+    const id = event.currentTarget.dataset.id;
+    if (!id) return;
+    wx.navigateTo({ url: `/pages/clothing-detail/index?id=${id}` });
+  },
+
   goEdit() {
-    const outfit = this.data.outfit;
-    if (!outfit) return;
-    wx.navigateTo({ url: `/pages/build-look/index?id=${outfit.id}` });
+    if (!this.data.look) return;
+    wx.navigateTo({ url: `/pages/build-look/index?id=${this.data.look.id}` });
   },
 
   handleDelete() {
-    const outfit = this.data.outfit;
-    if (!outfit) return;
+    if (this.deleting) return;
+    const look = this.data.look;
+    if (!look) return;
+    this.deleting = true;
     wx.showModal({
       title: '删除搭配',
-      content: `确定删除「${outfit.title}」吗？单品不会从衣橱中删除。`,
+      content: `确定删除「${this.data.title}」吗？单品不会从衣橱中删除。`,
       confirmText: '删除',
       confirmColor: '#f53f3f',
-      success(res) {
-        if (!res.confirm) return;
-        store.removeLook(outfit.id);
+      success: (res) => {
+        if (!res.confirm) {
+          this.deleting = false;
+          return;
+        }
+        store.removeLook(look.id);
         wx.showToast({ title: '已删除', icon: 'none' });
         setTimeout(() => wx.navigateBack(), 500);
+      },
+      fail: () => {
+        this.deleting = false;
       }
     });
   },

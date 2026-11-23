@@ -1,0 +1,84 @@
+.lookCard {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+}
+
+.coverWrap {
+  position: relative;
+  width: 100%;
+  padding-top: 125%;
+  border-radius: 16rpx;
+  overflow: hidden;
+  background: #f3eefb;
+}
+
+.cover {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.favBtn {
+  position: absolute;
+  top: 8rpx;
+  right: 8rpx;
+  width: 60rpx;
+  height: 60rpx;
+  border-radius: 999rpx;
+  background: rgba(255, 255, 255, 0.86);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.favBtn:active {
+  opacity: 0.85;
+}
+
+.favIcon {
+  width: 30rpx;
+  height: 30rpx;
+}
+
+.syncBadge {
+  position: absolute;
+  left: 8rpx;
+  bottom: 8rpx;
+  padding: 4rpx 12rpx;
+  border-radius: 999rpx;
+  background: rgba(43, 36, 64, 0.72);
+}
+
+.syncText {
+  font-size: 20rpx;
+  color: #ffffff;
+  white-space: nowrap;
+}
+
+.meta {
+  display: flex;
+  align-items: center;
+  margin-top: 8rpx;
+}
+
+.name {
+  flex: 1;
+  min-width: 0;
+  font-size: 28rpx;
+  font-weight: 500;
+  color: #2f2a3d;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.count {
+  flex-shrink: 0;
+  margin-left: 8rpx;
+  font-size: 22rpx;
+  color: #9c95b0;
+  white-space: nowrap;
+}

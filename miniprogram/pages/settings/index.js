@@ -38,6 +38,8 @@ Page({
   },
 
   handleDeleteAll() {
+    if (this.deleting) return;
+    this.deleting = true;
     const that = this;
     wx.showModal({
       title: '删除全部数据',
@@ -45,25 +47,35 @@ Page({
       confirmText: '全部删除',
       confirmColor: '#f53f3f',
       success(res) {
-        if (!res.confirm) return;
+        if (!res.confirm) {
+          that.deleting = false;
+          return;
+        }
         wx.showLoading({ title: '正在删除', mask: true });
         store
           .clearAll()
           .then(() => {
             wx.hideLoading();
+            that.deleting = false;
             that.refresh();
             wx.showToast({ title: '数据已全部删除', icon: 'none' });
           })
           .catch((error) => {
             console.error('[Settings] 删除全部数据失败:', error);
             wx.hideLoading();
+            that.deleting = false;
             wx.showToast({ title: '删除失败，请稍后再试', icon: 'none' });
           });
+      },
+      fail() {
+        that.deleting = false;
       }
     });
   },
 
   handleClear() {
+    if (this.clearing) return;
+    this.clearing = true;
     const that = this;
     wx.showModal({
       title: '清空单品',
@@ -71,12 +83,23 @@ Page({
       confirmText: '清空',
       confirmColor: '#f53f3f',
       success(res) {
-        if (!res.confirm) return;
+        if (!res.confirm) {
+          that.clearing = false;
+          return;
+        }
         store.clearItems();
+        that.clearing = false;
         that.refresh();
         wx.showToast({ title: '已清空单品', icon: 'none' });
+      },
+      fail() {
+        that.clearing = false;
       }
     });
+  },
+
+  handleFeedback() {
+    wx.navigateTo({ url: '/pages/feedback/index' });
   },
 
   handleAbout() {

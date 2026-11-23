@@ -44,6 +44,10 @@ Page({
   },
 
   handleInvite() {
+    if (this.inviting) return;
+    this.inviting = true;
+    // 幂等键：弹窗打开时只生成一次，重复确认不会产生重复成员
+    this.draftMemberId = `f-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
     const that = this;
     wx.showModal({
       title: '邀请家人',
@@ -52,30 +56,44 @@ Page({
       confirmText: '加入',
       cancelText: '取消',
       success(res) {
-        if (!res.confirm) return;
+        if (!res.confirm) {
+          that.inviting = false;
+          that.draftMemberId = '';
+          return;
+        }
         const name = (res.content || '').trim();
         if (!name) {
+          that.inviting = false;
+          that.draftMemberId = '';
           wx.showToast({ title: '请填写家人称呼', icon: 'none' });
           return;
         }
         store.addMember({
-          id: `f-${Date.now()}`,
+          id: that.draftMemberId,
           name,
           avatar: DEFAULT_AVATAR,
           role: '家庭成员'
         });
+        that.inviting = false;
+        that.draftMemberId = '';
         that.refresh();
         wx.showToast({ title: '已加入家庭', icon: 'success' });
+      },
+      fail() {
+        that.inviting = false;
+        that.draftMemberId = '';
       }
     });
   },
 
   handleRemove(event) {
+    if (this.removing) return;
     const { id, name } = event.currentTarget.dataset;
     if (store.getMembers().length <= 1) {
       wx.showToast({ title: '至少保留一位成员', icon: 'none' });
       return;
     }
+    this.removing = true;
     const that = this;
     wx.showModal({
       title: '移除成员',
@@ -83,11 +101,18 @@ Page({
       confirmText: '移除',
       confirmColor: '#f53f3f',
       success(res) {
-        if (!res.confirm) return;
+        if (!res.confirm) {
+          that.removing = false;
+          return;
+        }
         if (store.removeMember(id)) {
           that.refresh();
           wx.showToast({ title: '已移除', icon: 'none' });
         }
+        that.removing = false;
+      },
+      fail() {
+        that.removing = false;
       }
     });
   },

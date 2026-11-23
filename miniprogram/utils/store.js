@@ -15,6 +15,9 @@ const CLOUD_ENV = 'cloud1-d5ghmekgecd229e76';
 const COLLECTION = 'wardrobe_data';
 const STORAGE_KEY = 'magic_wardrobe_data_v2';
 const UPLOAD_CONCURRENCY = 5;
+// 上传台账：fileID → 上传时间，用于核对引用并回收孤儿云文件
+const UPLOAD_LEDGER_KEY = 'magic_wardrobe_uploads_v1';
+const ORPHAN_GRACE_MS = 10 * 60 * 1000;
 
 let cache = null;
 let database = null;
@@ -34,6 +37,8 @@ function createDefaultState() {
     looks: [],
     lookFavorites: [],
     members: [],
+    // 删除墓碑：id → 删除时间戳，防止云端旧数据在合并时把已删除记录复活
+    deleted: { items: {}, wardrobes: {}, looks: {}, members: {} },
     onboardingDone: false,
     updatedAt: 0
   };
@@ -53,15 +58,38 @@ function normalizeRecord(raw) {
   return record;
 }
 
+// 搭配额外契约：favorite 非 true 一律 false，cover 非字符串按空串
+function normalizeLook(raw) {
+  const look = normalizeRecord(raw);
+  look.favorite = look.favorite === true;
+  look.cover = typeof look.cover === 'string' ? look.cover : '';
+  look.syncState = look.syncState === 'pending' ? 'pending' : 'synced';
+  return look;
+}
+
+// 墓碑归一：字段缺失或类型异常一律回落空对象，兼容历史数据
+function normalizeDeleted(raw) {
+  const source = raw && typeof raw === 'object' ? raw : {};
+  const pick = (value) =>
+    value && typeof value === 'object' && !Array.isArray(value) ? Object.assign({}, value) : {};
+  return {
+    items: pick(source.items),
+    wardrobes: pick(source.wardrobes),
+    looks: pick(source.looks),
+    members: pick(source.members)
+  };
+}
+
 // 字段缺失或类型异常一律回落空数组，不再回落示例数据
 function normalizeState(raw) {
   const source = raw || {};
   return {
     items: Array.isArray(source.items) ? source.items.map(normalizeItem) : [],
     wardrobes: Array.isArray(source.wardrobes) ? source.wardrobes.map(normalizeRecord) : [],
-    looks: Array.isArray(source.looks) ? source.looks.map(normalizeRecord) : [],
+    looks: Array.isArray(source.looks) ? source.looks.map(normalizeLook) : [],
     lookFavorites: Array.isArray(source.lookFavorites) ? source.lookFavorites : [],
     members: Array.isArray(source.members) ? source.members.map(normalizeRecord) : [],
+    deleted: normalizeDeleted(source.deleted),
     onboardingDone: source.onboardingDone === true,
     updatedAt: Number(source.updatedAt) || 0
   };
@@ -87,6 +115,7 @@ function saveLocal() {
       looks: cache.looks,
       lookFavorites: cache.lookFavorites,
       members: cache.members,
+      deleted: cache.deleted,
       onboardingDone: cache.onboardingDone === true,
       updatedAt: cache.updatedAt
     });
@@ -112,9 +141,48 @@ function hasData(state) {
   );
 }
 
+// 是否存在删除墓碑：有墓碑时必须走合并，不能直接以云端为准
+function hasTombstones(state) {
+  if (!state || !state.deleted) return false;
+  return ['items', 'wardrobes', 'looks', 'members'].some((key) => {
+    const map = state.deleted[key] || {};
+    return Object.keys(map).length > 0;
+  });
+}
+
+// 本地路径可能是 wxfile://、http://tmp/、http://usr/；cloud:// 与真实网络地址视为远程
 function isLocalImagePath(path) {
   if (!path) return false;
-  return path.indexOf('cloud://') !== 0 && path.indexOf('http') !== 0;
+  if (path.indexOf('cloud://') === 0) return false;
+  if (path.indexOf('http://tmp/') === 0 || path.indexOf('http://usr/') === 0) return true;
+  if (path.indexOf('http') === 0) return false;
+  return true;
+}
+
+function loadUploadLedger() {
+  try {
+    const ledger = wx.getStorageSync(UPLOAD_LEDGER_KEY);
+    if (ledger && typeof ledger === 'object') return ledger;
+  } catch (error) {
+    console.error('[Wardrobe] 读取上传台账失败:', error);
+  }
+  return {};
+}
+
+function saveUploadLedger(ledger) {
+  try {
+    wx.setStorageSync(UPLOAD_LEDGER_KEY, ledger);
+  } catch (error) {
+    console.error('[Wardrobe] 保存上传台账失败:', error);
+  }
+}
+
+// 上传成功即登记：后续按引用情况判定是否为孤儿
+function recordUpload(fileID) {
+  if (!fileID || fileID.indexOf('cloud://') !== 0) return;
+  const ledger = loadUploadLedger();
+  ledger[fileID] = Date.now();
+  saveUploadLedger(ledger);
 }
 
 // 把整份数据写入云数据库；docId 为空时新建记录
@@ -131,6 +199,7 @@ function pushCloud() {
     looks: cache.looks,
     lookFavorites: cache.lookFavorites,
     members: cache.members,
+    deleted: cache.deleted,
     onboardingDone: cache.onboardingDone === true,
     updatedAt: cache.updatedAt
   };
@@ -158,10 +227,17 @@ function pushCloud() {
     });
 }
 
-// 云端同步成功：全部置为已同步（只写本地，避免推送循环）
+// 云端同步成功：已上传图片的单品置为已同步，仍依赖本地图片的保持待同步
 function markAllSynced() {
   let changed = false;
   (cache.items || []).forEach((item) => {
+    if (isLocalImagePath(item.image)) {
+      if (item.syncState !== 'pending') {
+        item.syncState = 'pending';
+        changed = true;
+      }
+      return;
+    }
     if (item.syncState !== 'synced') {
       item.syncState = 'synced';
       changed = true;
@@ -253,15 +329,39 @@ function countLocalContribution(local, remote) {
   return count;
 }
 
+// 墓碑合并：两端并集，同一 id 取较晚的删除时间
+function mergeDeleted(local, remote) {
+  const result = { items: {}, wardrobes: {}, looks: {}, members: {} };
+  ['items', 'wardrobes', 'looks', 'members'].forEach((key) => {
+    const a = (local && local[key]) || {};
+    const b = (remote && remote[key]) || {};
+    Object.keys(a).forEach((id) => {
+      result[key][id] = Number(a[id]) || 0;
+    });
+    Object.keys(b).forEach((id) => {
+      result[key][id] = Math.max(result[key][id] || 0, Number(b[id]) || 0);
+    });
+  });
+  return result;
+}
+
+// 按墓碑剔除已删除记录，避免云端旧数据把删除结果复活
+function filterDeleted(list, deleted) {
+  if (!deleted) return list || [];
+  return (list || []).filter((item) => item && item.id && !deleted[item.id]);
+}
+
 function mergeStates(local, remote) {
+  const deleted = mergeDeleted(local.deleted, remote.deleted);
   const state = {
-    items: mergeById(local.items, remote.items),
-    wardrobes: mergeById(local.wardrobes, remote.wardrobes),
-    looks: mergeById(local.looks, remote.looks),
-    members: mergeById(local.members, remote.members),
+    items: filterDeleted(mergeById(local.items, remote.items), deleted.items),
+    wardrobes: filterDeleted(mergeById(local.wardrobes, remote.wardrobes), deleted.wardrobes),
+    looks: filterDeleted(mergeById(local.looks, remote.looks), deleted.looks),
+    members: filterDeleted(mergeById(local.members, remote.members), deleted.members),
     lookFavorites: Array.from(
       new Set((remote.lookFavorites || []).concat(local.lookFavorites || []))
     ),
+    deleted,
     // 任一端已完成引导即视为完成，避免旧设备把状态改回 false
     onboardingDone: local.onboardingDone === true || remote.onboardingDone === true,
     updatedAt: Math.max(local.updatedAt || 0, remote.updatedAt || 0)
@@ -304,6 +404,8 @@ function init() {
     database
       .collection(COLLECTION)
       .where({ _openid: '{openid}' })
+      // 多端并发首次初始化可能产生多条文档：始终取最新一条，避免绑定旧副本
+      .orderBy('updatedAt', 'desc')
       .limit(1)
       .get()
       .then((res) => {
@@ -317,8 +419,8 @@ function init() {
         docId = doc._id;
         const remote = normalizeState(doc);
         if (!cache) cache = createDefaultState();
-        // 本机没有任何数据：直接以云端为准，但引导完成标记取或
-        if (!hasData(cache)) {
+        // 本机没有任何数据且无删除墓碑：直接以云端为准，但引导完成标记取或
+        if (!hasData(cache) && !hasTombstones(cache)) {
           cache = Object.assign({}, remote, {
             onboardingDone: remote.onboardingDone === true || cache.onboardingDone === true
           });
@@ -339,6 +441,8 @@ function init() {
       .then((ok) => {
         resolve(!!ok);
         migrateLocalImages();
+        // 启动后核对上传台账，回收未被引用的孤儿云文件
+        sweepOrphanFiles();
       })
       .catch((error) => {
         console.error('[Wardrobe] 云端数据加载失败，暂用本地缓存:', error);
@@ -488,7 +592,7 @@ function uploadImage(filePath) {
   if (!filePath || cloudState !== 'ready' || !wx.cloud) {
     return Promise.resolve('');
   }
-  if (filePath.indexOf('cloud://') === 0 || filePath.indexOf('http') === 0) {
+  if (filePath.indexOf('cloud://') === 0 || !isLocalImagePath(filePath)) {
     return Promise.resolve(filePath);
   }
   const matched = filePath.match(/\.[a-zA-Z0-9]+$/);
@@ -497,7 +601,11 @@ function uploadImage(filePath) {
   return enqueueUpload(() =>
     wx.cloud
       .uploadFile({ cloudPath, filePath })
-      .then((res) => res.fileID || '')
+      .then((res) => {
+        const fileID = res.fileID || '';
+        recordUpload(fileID);
+        return fileID;
+      })
       .catch((error) => {
         console.error('[Wardrobe] 图片上传失败:', error);
         return '';
@@ -508,11 +616,9 @@ function uploadImage(filePath) {
 // 首次接入云开发时，把本地已有的图片压缩后迁移到云存储
 function migrateLocalImages() {
   if (cloudState !== 'ready') return;
-  const userDataPath = (wx.env && wx.env.USER_DATA_PATH) || '';
-  if (!userDataPath) return;
   const tasks = [];
   getData().items.forEach((item) => {
-    if (item.image && item.image.indexOf(userDataPath) === 0) {
+    if (isLocalImagePath(item.image)) {
       tasks.push(
         compressImage(item.image)
           .then((path) => uploadImage(path))
@@ -523,12 +629,23 @@ function migrateLocalImages() {
     }
   });
   getData().wardrobes.forEach((cabinet) => {
-    if (cabinet.cover && cabinet.cover.indexOf(userDataPath) === 0) {
+    if (isLocalImagePath(cabinet.cover)) {
       tasks.push(
         compressImage(cabinet.cover)
           .then((path) => uploadImage(path))
           .then((fileID) => {
             if (fileID) cabinet.cover = fileID;
+          })
+      );
+    }
+  });
+  getData().looks.forEach((look) => {
+    if (isLocalImagePath(look.cover)) {
+      tasks.push(
+        compressImage(look.cover)
+          .then((path) => uploadImage(path))
+          .then((fileID) => {
+            if (fileID) look.cover = fileID;
           })
       );
     }
@@ -556,12 +673,28 @@ function touch(record) {
   return record;
 }
 
+// 记录删除墓碑：删除按 id 幂等，重复删除同一 id 只会刷新墓碑时间
+function markDeleted(key, id) {
+  if (!id) return;
+  const data = getData();
+  if (!data.deleted || !data.deleted[key]) {
+    data.deleted = normalizeDeleted(data.deleted);
+  }
+  data.deleted[key][id] = Date.now();
+}
+
 function addItem(item) {
   const data = getData();
   const next = touch(
     Object.assign({ syncState: 'synced', favorite: false }, item)
   );
-  data.items = [next].concat(data.items);
+  // 按 id 幂等：同一草稿重复保存时覆盖，避免重复点击产生多条记录
+  const exists = data.items.some((current) => current.id === next.id);
+  data.items = exists
+    ? data.items.map((current) =>
+        current.id === next.id ? Object.assign({}, current, next) : current
+      )
+    : [next].concat(data.items);
   persist();
 }
 
@@ -575,13 +708,30 @@ function updateItem(item) {
 
 function removeItem(id) {
   const data = getData();
+  markDeleted('items', id);
   data.items = data.items.filter((item) => item.id !== id);
   persist();
+}
+
+// 写操作短节流：同一目标 300ms 内的重复触发直接忽略，避免网络慢时连点导致状态抖动
+const WRITE_GUARD_MS = 300;
+const writeGuards = {};
+function allowWrite(key) {
+  const now = Date.now();
+  if (writeGuards[key] && now - writeGuards[key] < WRITE_GUARD_MS) {
+    return false;
+  }
+  writeGuards[key] = now;
+  return true;
 }
 
 // 切换「喜欢」状态
 function toggleFavorite(id) {
   const data = getData();
+  const target = data.items.find((item) => item.id === id);
+  if (!target) return false;
+  // 连点拦截：返回当前状态，不产生一次额外翻转
+  if (!allowWrite(`fav:${id}`)) return !!target.favorite;
   let nextValue = false;
   data.items = data.items.map((item) => {
     if (item.id !== id) return item;
@@ -609,7 +759,15 @@ function addCabinet(cabinet) {
   const next = Object.assign({}, cabinet);
   next.createdAt = Number(next.createdAt) || Date.now();
   touch(next);
-  data.wardrobes = data.wardrobes.concat([next]);
+  // 按 id 幂等：重复提交同一草稿不新增衣橱
+  const exists = data.wardrobes.some((current) => current.id === next.id);
+  data.wardrobes = exists
+    ? data.wardrobes.map((current) =>
+        current.id === next.id
+          ? touch(Object.assign({}, current, next, { createdAt: current.createdAt }))
+          : current
+      )
+    : data.wardrobes.concat([next]);
   persist();
 }
 
@@ -649,6 +807,7 @@ function removeWardrobe(id) {
     return { ok: false, reason: 'last' };
   }
   const moved = data.items.filter((item) => item.wardrobeId === id).length;
+  markDeleted('wardrobes', id);
   data.wardrobes = data.wardrobes.filter((current) => current.id !== id);
   data.items = data.items.map((item) =>
     item.wardrobeId === id
@@ -661,6 +820,8 @@ function removeWardrobe(id) {
 
 function toggleCabinetShare(id) {
   const data = getData();
+  if (!data.wardrobes.some((cabinet) => cabinet.id === id)) return;
+  if (!allowWrite(`share:${id}`)) return;
   data.wardrobes = data.wardrobes.map((cabinet) =>
     cabinet.id === id
       ? touch(Object.assign({}, cabinet, { isShared: !cabinet.isShared }))
@@ -674,10 +835,7 @@ function saveImage(tempFilePath) {
   if (!tempFilePath) {
     return Promise.resolve('');
   }
-  if (
-    tempFilePath.indexOf('https://') === 0 ||
-    tempFilePath.indexOf('cloud://') === 0
-  ) {
+  if (!isLocalImagePath(tempFilePath)) {
     return Promise.resolve(tempFilePath);
   }
   const userDataPath = (wx.env && wx.env.USER_DATA_PATH) || '';
@@ -722,7 +880,12 @@ function getMembers() {
 
 function addMember(member) {
   const data = getData();
-  data.members = data.members.concat([touch(Object.assign({}, member))]);
+  const next = touch(Object.assign({}, member));
+  // 按 id 幂等：重复提交同一成员不会产生重复记录
+  const exists = data.members.some((current) => current.id === next.id);
+  data.members = exists
+    ? data.members.map((current) => (current.id === next.id ? next : current))
+    : data.members.concat([next]);
   persist();
 }
 
@@ -731,6 +894,7 @@ function removeMember(id) {
   if (data.members.length <= 1) {
     return false;
   }
+  markDeleted('members', id);
   data.members = data.members.filter((member) => member.id !== id);
   persist();
   return true;
@@ -740,47 +904,138 @@ function getLook(id) {
   return getData().looks.find((look) => look.id === id) || null;
 }
 
-function isLookFavorite(id) {
-  return getData().lookFavorites.indexOf(id) >= 0;
-}
-
+// 搭配喜欢：与 lookFavorites（灵感收藏，本期不展示）是两套数据，互不影响
 function toggleLookFavorite(id) {
   const data = getData();
-  const favorites = data.lookFavorites || [];
-  const exists = favorites.indexOf(id) >= 0;
-  data.lookFavorites = exists
-    ? favorites.filter((lookId) => lookId !== id)
-    : favorites.concat([id]);
+  const target = data.looks.find((look) => look.id === id);
+  if (!target) return false;
+  // 连点拦截：返回当前状态，不产生一次额外翻转
+  if (!allowWrite(`lookFav:${id}`)) return target.favorite === true;
+  let nextValue = false;
+  data.looks = data.looks.map((look) => {
+    if (look.id !== id) return look;
+    nextValue = look.favorite !== true;
+    return touch(Object.assign({}, look, { favorite: nextValue }));
+  });
   persist();
-  return !exists;
+  return nextValue;
+}
+
+// 设置搭配封面：本地路径先展示并标记未同步，云端文件 ID 直接视为已同步
+function setLookCover(id, cover) {
+  const data = getData();
+  const value = typeof cover === 'string' ? cover : '';
+  const pending = isLocalImagePath(value);
+  data.looks = data.looks.map((look) =>
+    look.id === id
+      ? touch(
+          Object.assign({}, look, {
+            cover: value,
+            syncState: pending ? 'pending' : 'synced'
+          })
+        )
+      : look
+  );
+  persist();
+}
+
+// 喜欢在前，组内按 updatedAt 倒序
+function getSortedLooks() {
+  return getData().looks.slice().sort((a, b) => {
+    if (!!a.favorite !== !!b.favorite) {
+      return a.favorite ? -1 : 1;
+    }
+    return (b.updatedAt || 0) - (a.updatedAt || 0);
+  });
 }
 
 function addLook(look) {
   const data = getData();
-  data.looks = [touch(Object.assign({}, look))].concat(data.looks);
+  const cover = typeof look.cover === 'string' ? look.cover : '';
+  const next = touch(
+    Object.assign({ favorite: false, cover: '', syncState: 'synced' }, look, {
+      cover,
+      syncState: isLocalImagePath(cover) ? 'pending' : 'synced'
+    })
+  );
+  // 按 id 幂等：重复保存同一草稿时更新已有记录并保留喜欢状态
+  const exists = data.looks.some((current) => current.id === next.id);
+  data.looks = exists
+    ? data.looks.map((current) =>
+        current.id === next.id
+          ? touch(
+              Object.assign({}, current, {
+                name: next.name,
+                itemIds: next.itemIds,
+                cover,
+                syncState: next.syncState
+              })
+            )
+          : current
+      )
+    : [next].concat(data.looks);
   persist();
 }
 
 function updateLook(look) {
   const data = getData();
-  data.looks = data.looks.map((current) =>
-    current.id === look.id
-      ? touch(
-          Object.assign({}, current, {
-            name: look.name,
-            itemIds: look.itemIds
-          })
-        )
-      : current
-  );
+  data.looks = data.looks.map((current) => {
+    if (current.id !== look.id) return current;
+    const patch = { name: look.name, itemIds: look.itemIds };
+    // 编辑页可同时更新封面，保留原 favorite
+    if (typeof look.cover === 'string') {
+      patch.cover = look.cover;
+      patch.syncState = isLocalImagePath(look.cover) ? 'pending' : 'synced';
+    }
+    return touch(Object.assign({}, current, patch));
+  });
   persist();
 }
 
 function removeLook(id) {
   const data = getData();
+  markDeleted('looks', id);
   data.looks = data.looks.filter((look) => look.id !== id);
   data.lookFavorites = (data.lookFavorites || []).filter((lookId) => lookId !== id);
   persist();
+}
+
+const NAME_MAX = 16;
+
+function nameKey(value) {
+  return String(value || '').trim().toLowerCase();
+}
+
+// 名称留空时生成「我的衣橱N」/「我的搭配N」：从 1 起取首个未被占用的编号
+function resolveName(list, input, prefix, excludeId) {
+  const raw = String(input || '').trim().slice(0, NAME_MAX);
+  let name = raw;
+  if (!name) {
+    const used = new Set(
+      (list || [])
+        .filter((entry) => entry.id !== excludeId)
+        .map((entry) => nameKey(entry.name))
+    );
+    let index = 1;
+    while (used.has(nameKey(`${prefix}${index}`))) {
+      index += 1;
+    }
+    name = `${prefix}${index}`;
+  }
+  const taken = (list || []).some(
+    (entry) => entry.id !== excludeId && nameKey(entry.name) === nameKey(name)
+  );
+  return { ok: !taken, name };
+}
+
+// 衣橱名称：去首尾空格，留空自动命名，忽略大小写查重（编辑排除自身）
+function resolveWardrobeName(input, excludeId) {
+  return resolveName(getData().wardrobes, input, '我的衣橱', excludeId);
+}
+
+// 搭配名称：规则同衣橱
+function resolveLookName(input, excludeId) {
+  return resolveName(getData().looks, input, '我的搭配', excludeId);
 }
 
 // 载入内置示例数据：唯一写入示例数据的入口
@@ -798,6 +1053,7 @@ function loadSampleData() {
     looks: [],
     lookFavorites: [],
     members: [],
+    deleted: createDefaultState().deleted,
     updatedAt: now
   };
   saveLocal();
@@ -807,6 +1063,8 @@ function loadSampleData() {
 // 清空单品、搭配与收藏，保留衣橱和家庭成员
 function clearItems() {
   const data = getData();
+  (data.items || []).forEach((item) => markDeleted('items', item.id));
+  (data.looks || []).forEach((look) => markDeleted('looks', look.id));
   data.items = [];
   data.looks = [];
   data.lookFavorites = [];
@@ -825,9 +1083,15 @@ function collectCloudFiles(state) {
       files.push(cabinet.cover);
     }
   });
+  (state.looks || []).forEach((look) => {
+    if (look.cover && look.cover.indexOf('cloud://') === 0) {
+      files.push(look.cover);
+    }
+  });
   return files;
 }
 
+// 删除云存储文件：返回删除成功的 fileID，失败的留给下次清理重试
 function deleteCloudFiles(files) {
   const chunks = [];
   for (let i = 0; i < files.length; i += 50) {
@@ -835,23 +1099,70 @@ function deleteCloudFiles(files) {
   }
   return chunks.reduce(
     (chain, chunk) =>
-      chain.then(() =>
+      chain.then((deleted) =>
         wx.cloud
           .deleteFile({ fileList: chunk })
+          .then(() => deleted.concat(chunk))
           .catch((error) => {
             console.error('[Wardrobe] 云存储文件删除失败:', error);
-            return null;
+            return deleted;
           })
       ),
-    Promise.resolve()
+    Promise.resolve([])
   );
+}
+
+// 回收孤儿云文件：未被任何单品/衣橱/搭配引用，且超过宽限期的上传文件自动删除
+function sweepOrphanFiles() {
+  if (cloudState !== 'ready' || !wx.cloud) {
+    return Promise.resolve([]);
+  }
+  const ledger = loadUploadLedger();
+  const active = new Set(collectCloudFiles(getData()));
+  const now = Date.now();
+  const orphans = [];
+  Object.keys(ledger).forEach((fileID) => {
+    if (active.has(fileID)) {
+      // 已被引用，不再跟踪
+      delete ledger[fileID];
+      return;
+    }
+    if (now - (Number(ledger[fileID]) || 0) >= ORPHAN_GRACE_MS) {
+      orphans.push(fileID);
+    }
+  });
+  if (!orphans.length) {
+    saveUploadLedger(ledger);
+    return Promise.resolve([]);
+  }
+  return deleteCloudFiles(orphans).then((deleted) => {
+    deleted.forEach((fileID) => {
+      delete ledger[fileID];
+    });
+    saveUploadLedger(ledger);
+    if (deleted.length) {
+      console.info('[Wardrobe] 已回收孤儿云文件:', deleted.length);
+    }
+    return deleted;
+  });
 }
 
 // 删除全部数据：本地缓存 + 云端记录 + 云存储文件
 function clearAll() {
-  const files = cache ? collectCloudFiles(cache) : [];
+  const snapshot = cache;
+  const files = snapshot ? collectCloudFiles(snapshot) : [];
   // 删除数据不重置引导状态，避免已读用户被再次引导
-  const keepOnboarded = !!(cache && cache.onboardingDone === true);
+  const keepOnboarded = !!(snapshot && snapshot.onboardingDone === true);
+  // 记录全部 id 墓碑：云端删除失败时，靠墓碑阻止下次启动把旧数据合并回来
+  const tombstones = { items: {}, wardrobes: {}, looks: {}, members: {} };
+  const now = Date.now();
+  ['items', 'wardrobes', 'looks', 'members'].forEach((key) => {
+    (snapshot && snapshot[key] ? snapshot[key] : []).forEach((record) => {
+      if (record && record.id) {
+        tombstones[key][record.id] = now;
+      }
+    });
+  });
   const resetLocal = () => {
     try {
       wx.removeStorageSync(STORAGE_KEY);
@@ -860,6 +1171,10 @@ function clearAll() {
     }
     cache = createDefaultState();
     cache.onboardingDone = keepOnboarded;
+    cache.deleted = tombstones;
+    saveLocal();
+    // 云文件已随删除全部清理，台账同步清空
+    saveUploadLedger({});
   };
   return (initPromise || init()).then(() => {
     if (cloudState !== 'ready' || !database) {
@@ -890,6 +1205,33 @@ function clearAll() {
   });
 }
 
+// 意见反馈：经云函数写入独立集合（服务端校验 + 联系方式加密），不参与衣橱数据同步
+function createRequestId() {
+  return `fb-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
+function submitFeedback(payload, requestId) {
+  if (!wx.cloud) {
+    return Promise.reject(new Error('云能力不可用'));
+  }
+  // 同一次提交复用同一 requestId：网络重试时服务端按 _id 幂等，不会重复入库
+  const id = requestId || createRequestId();
+  return (initPromise || init())
+    .then(() =>
+      wx.cloud.callFunction({
+        name: 'submit-feedback',
+        data: Object.assign({}, payload, { requestId: id })
+      })
+    )
+    .then((res) => {
+      const result = (res && res.result) || {};
+      if (result.code !== 0) {
+        throw new Error(result.message || '提交失败，请稍后重试');
+      }
+      return result.data;
+    });
+}
+
 module.exports = {
   init,
   isCloudReady,
@@ -914,12 +1256,17 @@ module.exports = {
   addMember,
   removeMember,
   getLook,
-  isLookFavorite,
+  getSortedLooks,
+  createRequestId,
   toggleLookFavorite,
+  setLookCover,
   addLook,
   updateLook,
   removeLook,
+  resolveWardrobeName,
+  resolveLookName,
   loadSampleData,
   clearItems,
-  clearAll
+  clearAll,
+  submitFeedback
 };

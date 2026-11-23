@@ -1,0 +1,9 @@
+{
+  "name": "submit-feedback",
+  "version": "1.0.0",
+  "description": "意见反馈提交：服务端校验 + 联系方式 AES-256-GCM 加密",
+  "main": "index.js",
+  "dependencies": {
+    "wx-server-sdk": "~2.6.3"
+  }
+}

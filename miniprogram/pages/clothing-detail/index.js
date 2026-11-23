@@ -79,18 +79,25 @@ Page({
   },
 
   handleDelete() {
+    if (this.deleting) return;
+    this.deleting = true;
     const item = this.data.item;
     wx.showModal({
       title: '删除单品',
       content: `确定要从衣橱中删除「${item.name}」吗？`,
       confirmText: '删除',
       confirmColor: '#f53f3f',
-      success(res) {
-        if (res.confirm) {
-          store.removeItem(item.id);
-          wx.showToast({ title: '已删除', icon: 'none' });
-          setTimeout(() => wx.navigateBack(), 500);
+      success: (res) => {
+        if (!res.confirm) {
+          this.deleting = false;
+          return;
         }
+        store.removeItem(item.id);
+        wx.showToast({ title: '已删除', icon: 'none' });
+        setTimeout(() => wx.navigateBack(), 500);
+      },
+      fail: () => {
+        this.deleting = false;
       }
     });
   },

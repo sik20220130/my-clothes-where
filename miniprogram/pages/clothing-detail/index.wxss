@@ -252,7 +252,6 @@
   width: 32rpx;
   height: 32rpx;
   margin-right: 8rpx;
-  color: #ffffff;
 }
 
 .primaryBtnText {
@@ -266,5 +265,7 @@
   opacity: 0.8;
 }
 
-.infoHeart{width:36rpx;height:36rpx;color:#9c95b0;}
-.infoHeartActive{color:#7b5bd6;}
+.infoHeart {
+  width: 36rpx;
+  height: 36rpx;
+}

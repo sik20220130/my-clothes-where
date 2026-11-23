@@ -26,6 +26,15 @@ Page({
         keyword: '',
         activeCategory: 'all'
       });
+    } else if (filter === '__all__') {
+      // 首页统计条「查看全部」：恢复全部筛选
+      app.globalData.wardrobeFilter = null;
+      this.setData({
+        favoriteOnly: false,
+        activeCabinet: 'all',
+        keyword: '',
+        activeCategory: 'all'
+      });
     }
     this.refresh();
   },
@@ -117,6 +126,8 @@ Page({
   },
 
   handleLoadSample() {
+    if (this.loadingSample) return;
+    this.loadingSample = true;
     const that = this;
     wx.showModal({
       title: '载入示例数据',
@@ -124,11 +135,18 @@ Page({
       confirmText: '载入',
       confirmColor: '#7b5bd6',
       success(res) {
-        if (!res.confirm) return;
+        if (!res.confirm) {
+          that.loadingSample = false;
+          return;
+        }
         store.loadSampleData().then(() => {
+          that.loadingSample = false;
           that.refresh();
           wx.showToast({ title: '示例数据已载入', icon: 'none' });
         });
+      },
+      fail() {
+        that.loadingSample = false;
       }
     });
   },

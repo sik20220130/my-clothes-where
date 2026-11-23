@@ -1,7 +1,7 @@
 // ============================================
-// 图片裁切页（R15）
+// 图片裁切页（R15 / R20）
 // 取景框固定，图片可拖动 / 双指缩放，导出 JPEG 质量 80
-// 单品 3:4（1200 × 1600）、衣橱封面 15:8（1600 × 853）
+// 单品 3:4（1200 × 1600）、衣橱封面 15:8（1600 × 853）、搭配封面 4:5（1280 × 1600）
 // ============================================
 
 const PRE_SCALE_LIMIT = 2400;
@@ -9,7 +9,14 @@ const BOTTOM_BAR_HEIGHT = 96;
 
 const OUTPUT_SIZE = {
   item: { width: 1200, height: 1600 },
-  cover: { width: 1600, height: 853 }
+  cover: { width: 1600, height: 853 },
+  look: { width: 1280, height: 1600 }
+};
+
+const FRAME_RATIO = {
+  item: 3 / 4,
+  cover: 15 / 8,
+  look: 4 / 5
 };
 
 Page({
@@ -28,7 +35,8 @@ Page({
   },
 
   onLoad(options) {
-    const mode = options && options.mode === 'cover' ? 'cover' : 'item';
+    const rawMode = (options && options.mode) || 'item';
+    const mode = FRAME_RATIO[rawMode] ? rawMode : 'item';
     const src = decodeURIComponent((options && options.src) || '');
     this.mode = mode;
     this.src = src;
@@ -54,7 +62,7 @@ Page({
     );
 
     // 取景框宽度 = 屏宽 − 48；高度超出时按可用高度反算
-    const ratio = mode === 'cover' ? 15 / 8 : 3 / 4;
+    const ratio = FRAME_RATIO[mode];
     let frameWidth = Math.max(stageWidth - 48, 80);
     let frameHeight = frameWidth / ratio;
     const maxFrameHeight = stageHeight - 32;

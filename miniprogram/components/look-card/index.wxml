@@ -1,0 +1,15 @@
+<view class="lookCard" bindtap="handleTap">
+  <view class="coverWrap">
+    <image class="cover" src="{{look.cover}}" mode="aspectFill" binderror="handleCoverError" />
+    <view class="favBtn" catchtap="handleFavorite">
+      <view class="favIcon mw-icon {{look.favorite ? 'mw-icon-heart-fill' : 'mw-icon-heart'}}"></view>
+    </view>
+    <view class="syncBadge" wx:if="{{look.syncState === 'pending'}}">
+      <text class="syncText">封面未同步</text>
+    </view>
+  </view>
+  <view class="meta">
+    <text class="name">{{look.name}}</text>
+    <text class="count" wx:if="{{showCount}}">{{look.itemCount}} 件</text>
+  </view>
+</view>

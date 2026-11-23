@@ -46,6 +46,14 @@
   </view>
 
   <view class="group">
+    <view class="row" bindtap="handleFeedback">
+      <view class="rowIconWrap"><view class="rowIcon mw-icon mw-icon-info"></view></view>
+      <view class="rowText">
+        <text class="rowTitle">意见反馈</text>
+        <text class="rowDesc">功能建议与问题报错，帮助我们把衣橱做得更好</text>
+      </view>
+      <text class="rowArrow">›</text>
+    </view>
     <view class="row rowLast" bindtap="handleAbout">
       <view class="rowIconWrap"><view class="rowIcon mw-icon mw-icon-info"></view></view>
       <view class="rowText">

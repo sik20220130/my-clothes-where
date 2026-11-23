@@ -1,0 +1,79 @@
+<view class="page">
+  <view class="notice">
+    <view class="noticeIcon mw-icon mw-icon-info"></view>
+    <text class="noticeText">反馈仅用于改进产品，不会公开展示</text>
+  </view>
+
+  <view class="section">
+    <text class="sectionTitle">反馈类型</text>
+    <view class="typeRow">
+      <view
+        class="typeChip {{type === item.key ? 'typeChipActive' : ''}}"
+        wx:for="{{typeOptions}}"
+        wx:key="key"
+        data-key="{{item.key}}"
+        bindtap="handleTypeTap"
+      >
+        <text class="typeChipText">{{item.label}}</text>
+      </view>
+    </view>
+  </view>
+
+  <view class="section">
+    <text class="sectionTitle">反馈内容 <text class="required">*</text></text>
+    <view class="textareaWrap">
+      <textarea
+        class="textarea"
+        value="{{content}}"
+        maxlength="300"
+        placeholder="说说你希望增加或改进的功能…"
+        placeholder-class="placeholder"
+        bindinput="handleContentInput"
+      />
+      <text class="counter">{{contentLength}}/300</text>
+    </view>
+    <text class="hint" wx:if="{{contentLength < 10}}">请至少输入 10 个字</text>
+  </view>
+
+  <view class="section">
+    <text class="sectionTitle">截图（选填）</text>
+    <view class="shotRow">
+      <view class="shotBox" wx:if="{{image}}">
+        <image class="shotImage" src="{{image}}" mode="aspectFill" binderror="handleShotError" />
+        <view class="shotRemove" catchtap="handleRemoveShot">
+          <view class="shotRemoveIcon mw-icon mw-icon-close"></view>
+        </view>
+      </view>
+      <view class="shotAdd" wx:else bindtap="chooseShot">
+        <view class="shotAddIcon mw-icon mw-icon-image"></view>
+        <text class="shotAddText">最多 1 张</text>
+      </view>
+    </view>
+    <text class="hint" wx:if="{{shotTip}}">{{shotTip}}</text>
+  </view>
+
+  <view class="section">
+    <text class="sectionTitle">联系方式（选填）</text>
+    <input
+      class="input"
+      value="{{contact}}"
+      maxlength="50"
+      placeholder="微信号或手机号（选填，便于回访）"
+      placeholder-class="placeholder"
+      bindinput="handleContactInput"
+    />
+  </view>
+
+  <view
+    class="submitBtn {{canSubmit && !submitting ? '' : 'submitBtnDisabled'}}"
+    bindtap="handleSubmit"
+  >
+    <text class="submitText">{{submitting ? '提交中…' : '提交反馈'}}</text>
+  </view>
+
+  <privacy-popup
+    show="{{showPrivacy}}"
+    bind:agree="handlePrivacyAgree"
+    bind:disagree="handlePrivacyDisagree"
+  />
+</view>

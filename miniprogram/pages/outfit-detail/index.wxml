@@ -9,57 +9,46 @@
     />
   </block>
 
-  <block wx:elif="{{outfit}}">
-    <image class="cover" src="{{outfit.cover}}" mode="aspectFill" />
-
-    <view class="content">
-      <view class="card">
-        <view class="sceneBadge">
-          <text class="sceneText">{{sceneText}}</text>
-        </view>
-        <text class="title">{{outfit.title}}</text>
-        <text class="author">来自 {{outfit.author}}</text>
-
-        <view class="tags" wx:if="{{outfit.tags.length > 0}}">
-          <text class="tag" wx:for="{{outfit.tags}}" wx:key="*this">#{{item}}</text>
-        </view>
+  <block wx:elif="{{look}}">
+    <view class="coverArea">
+      <image class="cover" src="{{cover}}" mode="aspectFill" />
+      <view class="coverAction" catchtap="chooseCover">
+        <view class="coverActionIcon mw-icon mw-icon-camera"></view>
+        <text class="coverActionText">更换封面</text>
       </view>
-
-      <view class="card">
-        <text class="sectionTitle">搭配说明</text>
-        <text class="description">{{outfit.description}}</text>
-      </view>
-
-      <view class="card">
-        <text class="sectionTitle">单品清单</text>
-
-        <block wx:if="{{isOwn}}">
-          <view class="itemRow" wx:for="{{outfit.items}}" wx:key="id">
-            <image
-              class="itemThumb"
-              wx:if="{{item.image}}"
-              src="{{item.image}}"
-              mode="aspectFill"
-            />
-            <view class="itemThumb itemThumbMissing" wx:else>
-              <text class="itemMissingMark">?</text>
-            </view>
-            <text class="itemName {{item.missing ? 'itemNameMissing' : ''}}">{{item.name}}</text>
-          </view>
-        </block>
-
-        <block wx:else>
-          <view class="itemRow" wx:for="{{outfit.itemNames}}" wx:key="*this">
-            <view class="itemIndex">
-              <text class="itemIndexText">{{index + 1}}</text>
-            </view>
-            <text class="itemName">{{item}}</text>
-          </view>
-        </block>
+      <view class="coverSync" wx:if="{{pendingCover}}">
+        <text class="coverSyncText">封面未同步</text>
       </view>
     </view>
 
-    <view class="actionBar" wx:if="{{isOwn}}">
+    <view class="content">
+      <view class="headRow">
+        <text class="title">{{title}}</text>
+        <view class="favBtn" bindtap="toggleFavorite">
+          <view class="favIcon mw-icon {{favorite ? 'mw-icon-heart-fill' : 'mw-icon-heart'}}"></view>
+          <text class="favText">{{favorite ? '已喜欢' : '喜欢'}}</text>
+        </view>
+      </view>
+      <text class="meta">{{validCount}} 件单品</text>
+
+      <view class="itemGrid">
+        <view
+          class="itemCell"
+          wx:for="{{items}}"
+          wx:key="id"
+          data-id="{{item.missing ? '' : item.id}}"
+          bindtap="goItem"
+        >
+          <image class="itemThumb" wx:if="{{item.image}}" src="{{item.image}}" mode="aspectFill" />
+          <view class="itemThumb itemThumbMissing" wx:else>
+            <text class="itemMissing">单品已删除</text>
+          </view>
+          <text class="itemName {{item.missing ? 'itemNameMissing' : ''}}">{{item.name}}</text>
+        </view>
+      </view>
+    </view>
+
+    <view class="actionBar">
       <view class="actionBtn ghostBtn" bindtap="goEdit">
         <text class="ghostText">编辑</text>
       </view>

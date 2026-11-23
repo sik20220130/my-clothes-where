@@ -14,6 +14,7 @@
     "pages/calendar/index",
     "pages/settings/index",
     "pages/onboarding/index",
+    "pages/feedback/index",
     "pages/image-crop/index"
   ],
   "window": {

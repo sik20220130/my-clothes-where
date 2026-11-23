@@ -12,6 +12,8 @@ Page({
   },
 
   onLoad(options) {
+    // 草稿 id 只生成一次：连续点击保存时按 id 幂等，不产生重复衣橱
+    this.draftId = `w-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
     const id = options && options.id;
     if (!id) return;
     const cabinet = store.getCabinet(id);
@@ -29,6 +31,8 @@ Page({
 
   chooseImage(event) {
     const source = event.currentTarget.dataset.source;
+    if (this.choosing) return;
+    this.choosing = true;
     const that = this;
     wx.chooseMedia({
       count: 1,
@@ -36,12 +40,14 @@ Page({
       sourceType: [source],
       sizeType: ['compressed'],
       success(res) {
+        that.choosing = false;
         if (res.tempFiles && res.tempFiles.length > 0) {
           // 选图后必须进入裁切页，不允许跳过直接上传
           that.openCrop(res.tempFiles[0].tempFilePath);
         }
       },
       fail(error) {
+        that.choosing = false;
         console.error('[AddWardrobe] 选择照片失败:', error);
         wx.showToast({ title: '未获取到照片，将使用默认封面', icon: 'none' });
       }
@@ -89,24 +95,18 @@ Page({
   },
 
   handleSave() {
+    if (this.saving) return;
     const { id, isEdit, cover, name, location, isShared } = this.data;
-    const trimmedName = name.trim();
-    if (!trimmedName) {
-      wx.showToast({ title: '请填写衣橱名称', icon: 'none' });
-      return;
-    }
-    // 重名校验：忽略大小写与首尾空格，编辑时排除自身
-    const duplicated = store.getState().wardrobes.some(
-      (cabinet) =>
-        cabinet.id !== id &&
-        String(cabinet.name || '').trim().toLowerCase() === trimmedName.toLowerCase()
-    );
-    if (duplicated) {
+    // 名称可留空：留空自动命名「我的衣橱N」，重名（忽略大小写与首尾空格）拦截
+    const resolved = store.resolveWardrobeName(name, id);
+    if (!resolved.ok) {
       wx.showToast({ title: '已存在同名衣橱', icon: 'none' });
       return;
     }
+    this.saving = true;
+    const trimmedName = resolved.name;
     const cabinet = {
-      id: id || `w-${Date.now()}`,
+      id: id || this.draftId,
       name: trimmedName,
       location: location.trim() || '未填写位置',
       // 未选封面时留空，前端回落内置默认封面，不写外链
@@ -114,7 +114,14 @@ Page({
       isShared
     };
     const saveTask = cover ? store.saveImage(cover) : Promise.resolve('');
+    // 封面需上传时展示加载动画，避免重复提交
+    if (cover) {
+      wx.showLoading({ title: isEdit ? '保存中' : '创建中', mask: true });
+    }
     saveTask.then((savedCover) => {
+      if (cover) {
+        wx.hideLoading();
+      }
       cabinet.cover = savedCover || '';
       const pending = !!cabinet.cover && store.isLocalImagePath(cabinet.cover);
       if (isEdit) {
@@ -132,6 +139,13 @@ Page({
         });
       }
       setTimeout(() => wx.navigateBack(), pending ? 1200 : 800);
+    }).catch((error) => {
+      console.error('[AddWardrobe] 保存失败:', error);
+      if (cover) {
+        wx.hideLoading();
+      }
+      this.saving = false;
+      wx.showToast({ title: '保存失败，请重试', icon: 'none' });
     });
   }
 });
