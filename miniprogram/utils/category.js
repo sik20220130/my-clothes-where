@@ -80,6 +80,18 @@ const COLOR_OPTIONS = [
   }
 ];
 
+// 单品关键词匹配（衣橱页搜索与搭配画板选品搜索共用）：
+// 名称、颜色、品牌、季节任一字段包含关键词即命中；整串作为一个关键词、不区分大小写；
+// 季节为数组时逐项包含匹配，非字符串项忽略；关键词为空视为命中
+function matchItemKeyword(item, keyword) {
+  const kw = String(keyword == null ? '' : keyword).trim().toLowerCase();
+  if (!kw) return true;
+  const seasons = Array.isArray(item.seasons) ? item.seasons : [];
+  return [item.name, item.color, item.brand].concat(seasons).some(
+    (value) => typeof value === 'string' && value.toLowerCase().indexOf(kw) >= 0
+  );
+}
+
 module.exports = {
   CATEGORY_LIST,
   CATEGORY_META,
@@ -88,5 +100,6 @@ module.exports = {
   SCENE_META,
   SCENE_LIST,
   SEASON_LIST,
-  COLOR_OPTIONS
+  COLOR_OPTIONS,
+  matchItemKeyword
 };

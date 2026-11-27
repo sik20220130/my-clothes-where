@@ -70,10 +70,22 @@
       class="nameInput"
       value="{{lookName}}"
       maxlength="16"
-      placeholder="给这套搭配起个名字（选填）"
+      placeholder="给这套搭配起个名字"
       placeholder-class="placeholder"
       bindinput="handleNameInput"
     />
+
+    <view class="noteBlock">
+      <text class="noteLabel">备注（选填）</text>
+      <textarea
+        class="noteInput"
+        value="{{lookNote}}"
+        maxlength="100"
+        placeholder="例如：适合通勤，春秋穿"
+        placeholder-class="placeholder"
+        bindinput="handleNoteInput"
+      />
+    </view>
 
     <view class="scopeBlock" wx:if="{{hasFamily}}">
       <text class="scopeTitle">谁可以看到</text>
@@ -99,6 +111,19 @@
     </view>
   </view>
 
+  <!-- 选品搜索（R53）：仅筛选当前分类标签，当前分类没有单品时不显示 -->
+  <view class="searchWrap" wx:if="{{slotTotal > 0}}">
+    <view class="searchIcon"></view>
+    <input
+      class="searchInput"
+      value="{{pickerKeyword}}"
+      placeholder="搜索单品名称 / 颜色 / 品牌 / 季节"
+      placeholder-class="searchPlaceholder"
+      confirm-type="search"
+      bindinput="handlePickerSearch"
+    />
+  </view>
+
   <scroll-view class="slotTabs" scroll-x>
     <view
       class="slotTab {{activeSlot === item.key ? 'slotTabActive' : ''}}"
@@ -120,13 +145,20 @@
       data-id="{{item.id}}"
       bindtap="handlePickerSelect"
     >
-      <image class="pickerImage" src="{{item.image}}" mode="aspectFill" />
+      <image class="pickerImage" src="{{item.image}}" mode="aspectFit" />
       <text class="pickerName">{{item.name}}</text>
       <view class="checkBadge" wx:if="{{item.active}}">
         <view class="checkIcon mw-icon mw-icon-check"></view>
       </view>
     </view>
   </view>
+
+  <empty-state
+    wx:elif="{{slotTotal > 0}}"
+    illustration="search-empty"
+    title="没有找到相关单品"
+    description="试试换个关键词"
+  />
 
   <view class="empty" wx:else>
     <text class="emptyText">这个分类还没有单品，去衣橱添加吧</text>

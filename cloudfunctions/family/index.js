@@ -352,21 +352,33 @@ async function moveBothLooksToPersonal(family, openid) {
   const migrated = both.map((look) =>
     Object.assign({}, look, { scope: 'personal', updatedAt: now })
   );
-  await db
-    .collection(DATA)
-    .doc(personal._id)
-    .update({
-      data: { looks: upsertRecords(personal.looks, migrated), updatedAt: now }
-    });
-  await db
-    .collection(DATA)
-    .doc(familyDoc._id)
-    .update({
-      data: {
-        looks: looks.filter((look) => both.indexOf(look) < 0),
-        updatedAt: now
-      }
-    });
+  const transaction = await db.startTransaction();
+  try {
+    await transaction
+      .collection(DATA)
+      .doc(personal._id)
+      .update({
+        data: { looks: upsertRecords(personal.looks, migrated), updatedAt: now }
+      });
+    await transaction
+      .collection(DATA)
+      .doc(familyDoc._id)
+      .update({
+        data: {
+          looks: looks.filter((look) => both.indexOf(look) < 0),
+          updatedAt: now
+        }
+      });
+    await transaction.commit();
+  } catch (error) {
+    try {
+      await transaction.rollback();
+    } catch (rollbackError) {
+      console.error('[Family] 搭配迁移回滚失败:', rollbackError);
+    }
+    console.error('[Family] 搭配迁移失败:', error);
+    throw error;
+  }
   return personal._id;
 }
 
@@ -376,6 +388,7 @@ async function leave(openid) {
   if (family.ownerOpenid === openid) {
     return fail('OWNER_CANNOT_LEAVE', '管理员需解散家庭后才能退出');
   }
+  await moveOwnedWardrobesToPersonal(family, openid, Date.now());
   const dataDocId = await moveBothLooksToPersonal(family, openid);
   const members = (family.members || []).filter((member) => member.openid !== openid);
   await db
@@ -392,7 +405,8 @@ async function removeMember(openid, payload) {
   const target = text(payload && payload.openid, 64);
   if (!target || target === openid) return fail('INVALID_TARGET', '请选择要移除的成员');
   if (!memberOf(family, target)) return fail('NOT_MEMBER', '该成员不在家庭中');
-  // 先迁移该成员的「个人和家庭都显示」搭配，再移除成员
+  // 先迁回该成员创建的共享衣橱与「个人和家庭都显示」的搭配，再移除成员
+  await moveOwnedWardrobesToPersonal(family, target, Date.now());
   await moveBothLooksToPersonal(family, target);
   const members = (family.members || []).filter((member) => member.openid !== target);
   await db
@@ -478,6 +492,12 @@ async function shareWardrobe(family, openid, wardrobeId, now) {
     const movedItems = (personalDoc.items || [])
       .filter((item) => item.wardrobeId === wardrobeId)
       .map((item) => Object.assign({}, item, { updatedAt: now }));
+    // 源文档留墓碑：其他设备的旧副本推送或合并时不会把已移交的记录复活
+    const sourceDeleted = personalDoc.deleted || {};
+    const itemTombstones = Object.assign({}, sourceDeleted.items || {});
+    movedItems.forEach((item) => {
+      itemTombstones[item.id] = now;
+    });
     await transaction
       .collection(DATA)
       .doc(personal._id)
@@ -485,6 +505,12 @@ async function shareWardrobe(family, openid, wardrobeId, now) {
         data: {
           wardrobes: (personalDoc.wardrobes || []).filter((item) => item.id !== wardrobeId),
           items: (personalDoc.items || []).filter((item) => item.wardrobeId !== wardrobeId),
+          deleted: Object.assign({}, sourceDeleted, {
+            wardrobes: Object.assign({}, sourceDeleted.wardrobes || {}, {
+              [wardrobeId]: now
+            }),
+            items: itemTombstones
+          }),
           updatedAt: now
         }
       });
@@ -554,6 +580,12 @@ async function unshareWardrobe(family, openid, wardrobeId, now) {
           updatedAt: now
         }
       });
+    // 家庭文档留墓碑，防止其他设备的旧副本把衣橱合并回家庭文档
+    const sourceDeleted = familyDocData.deleted || {};
+    const itemTombstones = Object.assign({}, sourceDeleted.items || {});
+    movedItems.forEach((item) => {
+      itemTombstones[item.id] = now;
+    });
     await transaction
       .collection(DATA)
       .doc(familyDoc._id)
@@ -561,6 +593,12 @@ async function unshareWardrobe(family, openid, wardrobeId, now) {
         data: {
           wardrobes: (familyDocData.wardrobes || []).filter((item) => item.id !== wardrobeId),
           items: (familyDocData.items || []).filter((item) => item.wardrobeId !== wardrobeId),
+          deleted: Object.assign({}, sourceDeleted, {
+            wardrobes: Object.assign({}, sourceDeleted.wardrobes || {}, {
+              [wardrobeId]: now
+            }),
+            items: itemTombstones
+          }),
           updatedAt: now
         }
       });
@@ -574,6 +612,82 @@ async function unshareWardrobe(family, openid, wardrobeId, now) {
     }
     console.error('[Family] 取消共享移交失败:', error);
     return fail('TRANSFER_FAILED', '取消共享失败，请稍后重试');
+  }
+}
+
+// 退出/被移除时：该成员创建并共享的衣橱连同单品迁回本人个人文档，家庭文档留墓碑
+// 迁移失败时抛错中止退出，避免成员已离开而衣橱变成无主数据
+async function moveOwnedWardrobesToPersonal(family, memberOpenid, now) {
+  const familyDoc = await findFamilyData(family.familyId);
+  if (!familyDoc) return 0;
+  const ownedIds = new Set(
+    (familyDoc.wardrobes || [])
+      .filter((cabinet) => cabinet.ownerOpenid === memberOpenid)
+      .map((cabinet) => cabinet.id)
+  );
+  if (!ownedIds.size) return 0;
+  const personal = await ensurePersonalDoc(memberOpenid);
+  const transaction = await db.startTransaction();
+  try {
+    const familySnap = await transaction.collection(DATA).doc(familyDoc._id).get();
+    const familyDocData = familySnap.data || {};
+    const movedWardrobes = (familyDocData.wardrobes || [])
+      .filter((cabinet) => ownedIds.has(cabinet.id))
+      .map((cabinet) => Object.assign({}, cabinet, { isShared: false, updatedAt: now }));
+    const movedItems = (familyDocData.items || [])
+      .filter((item) => ownedIds.has(item.wardrobeId))
+      .map((item) => Object.assign({}, item, { updatedAt: now }));
+    const personalSnap = await transaction.collection(DATA).doc(personal._id).get();
+    const personalDoc = personalSnap.data || {};
+    const movedItemIds = new Set(movedItems.map((item) => item.id));
+    await transaction
+      .collection(DATA)
+      .doc(personal._id)
+      .update({
+        data: {
+          wardrobes: (personalDoc.wardrobes || [])
+            .filter((cabinet) => !ownedIds.has(cabinet.id))
+            .concat(movedWardrobes),
+          items: (personalDoc.items || [])
+            .filter((item) => !movedItemIds.has(item.id))
+            .concat(movedItems),
+          updatedAt: now
+        }
+      });
+    // 家庭文档留墓碑，防止其他设备的旧副本把衣橱合并回家庭文档
+    const sourceDeleted = familyDocData.deleted || {};
+    const itemTombstones = Object.assign({}, sourceDeleted.items || {});
+    movedItems.forEach((item) => {
+      itemTombstones[item.id] = now;
+    });
+    const wardrobeTombstones = Object.assign({}, sourceDeleted.wardrobes || {});
+    movedWardrobes.forEach((cabinet) => {
+      wardrobeTombstones[cabinet.id] = now;
+    });
+    await transaction
+      .collection(DATA)
+      .doc(familyDoc._id)
+      .update({
+        data: {
+          wardrobes: (familyDocData.wardrobes || []).filter((cabinet) => !ownedIds.has(cabinet.id)),
+          items: (familyDocData.items || []).filter((item) => !movedItemIds.has(item.id)),
+          deleted: Object.assign({}, sourceDeleted, {
+            wardrobes: wardrobeTombstones,
+            items: itemTombstones
+          }),
+          updatedAt: now
+        }
+      });
+    await transaction.commit();
+    return movedWardrobes.length;
+  } catch (error) {
+    try {
+      await transaction.rollback();
+    } catch (rollbackError) {
+      console.error('[Family] 衣橱迁回个人回滚失败:', rollbackError);
+    }
+    console.error('[Family] 衣橱迁回个人失败:', error);
+    throw error;
   }
 }
 
@@ -807,6 +921,38 @@ async function cleanupExpired() {
   return ok({ scanned, cleaned });
 }
 
+// 成员读取他人上传的图片：存储权限为「仅创建者可读写」时，由云函数校验家庭身份后换取临时链接
+// 私有文件的临时链接默认 10 分钟有效，这里延长到 1 小时，减少成员端的重复换取
+const IMAGE_URL_MAX_AGE = 60 * 60;
+const IMAGE_URL_DEFAULT_AGE = 10 * 60;
+
+async function readImage(openid, payload) {
+  const family = await findFamilyByOpenid(openid);
+  if (!family) return fail('NOT_IN_FAMILY', '你还没有加入家庭');
+  const fileID = text(payload && payload.fileID, 256);
+  // 仅允许读取本项目上传目录下的图片，避免被当作任意文件读取通道
+  if (!/^cloud:\/\/[\w.-]+\/wardrobe\/[\w.-]+\.(png|jpe?g|webp|gif)$/i.test(fileID)) {
+    return fail('INVALID_FILE', '图片地址无效');
+  }
+  const exchange = (maxAge) =>
+    cloud
+      .getTempFileURL({ fileList: maxAge ? [{ fileID, maxAge }] : [fileID] })
+      .then((res) => (res.fileList && res.fileList[0]) || null)
+      .catch(() => null);
+  const usable = (file) => !!file && file.status === 0 && !!file.tempFileURL;
+  let maxAge = IMAGE_URL_MAX_AGE;
+  let file = await exchange(maxAge);
+  // 当前 SDK 版本不接受自定义有效期时，退回默认有效期
+  if (!usable(file)) {
+    maxAge = IMAGE_URL_DEFAULT_AGE;
+    file = await exchange(0);
+  }
+  if (!usable(file)) {
+    return fail('FILE_UNAVAILABLE', '图片暂时无法查看');
+  }
+  return ok({ url: file.tempFileURL, expireAt: Date.now() + maxAge * 1000 });
+}
+
 const ACTIONS = {
   create,
   invite,
@@ -816,6 +962,7 @@ const ACTIONS = {
   dissolve,
   toggleShare,
   getFamily,
+  image: readImage,
   preview,
   pullData,
   pushData

@@ -98,12 +98,16 @@ async function ensureUserId(openid) {
   return (check.data && check.data.userId) || userId;
 }
 
+// 功能全量开放开关：1.1 功能结束内测后置为 true，所有用户均可使用（不再依赖白名单集合）。
+// 后续再有新功能需要内测时改回 false，即可恢复「仅白名单用户可体验」的灰度模式
+const FEATURE_OPEN_TO_ALL = true;
+
 async function checkAccess(openid) {
   const userId = await ensureUserId(openid);
   const res = await db.collection(WHITELIST).where({ userId }).limit(1).get();
   return ok({
     userId,
-    inWhitelist: !!(res.data && res.data.length),
+    inWhitelist: FEATURE_OPEN_TO_ALL || !!(res.data && res.data.length),
     isAdmin: isAdminByUserId(userId) || isAdminByOpenid(openid)
   });
 }

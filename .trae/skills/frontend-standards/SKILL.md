@@ -94,4 +94,5 @@ description: "Frontend UI standards: design tokens, rpx layout, icon system, emp
 5. 点击是否有反馈、热区是否 ≥88rpx；
 6. 是否无 emoji、无符号字符图标、无外链图片；
 7. 底部是否有安全区适配；
-8. 组件内使用全局类是否已加 `styleIsolation: apply-shared`。
+8. 组件内使用全局类是否已加 `styleIsolation: apply-shared`；
+9. 是否已执行强制代码审查（`miniprogram-dev-workflow` 第 5 节），未审查不得汇报为已完成。

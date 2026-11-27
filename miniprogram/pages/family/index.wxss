@@ -246,8 +246,9 @@
   box-shadow: 0 2rpx 12rpx rgba(0, 0, 0, 0.06);
 }
 
+/* 与衣橱封面的 3:4 竖图一致：宽度收窄，行高不变 */
 .cabinetCover {
-  width: 120rpx;
+  width: 90rpx;
   height: 120rpx;
   border-radius: 12rpx;
   background: #f3eefb;

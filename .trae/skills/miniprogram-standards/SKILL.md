@@ -55,7 +55,7 @@ miniprogram/
 - `setData` 只传变化字段，单次数据量控制在合理范围；循环内禁止 `setData`，先聚合再一次性提交。
 - 长列表使用 `wx:key`（用稳定业务 id，不用 index），必要时分页 / 虚拟列表。
 - 图片：优先本地 `assets/`，单张 ≤200KB；用户图片走裁切 + 压缩后再上传；列表使用 `mode="aspectFill"` 并给定宽高，避免布局抖动。
-- 主包体积 ≤2MB，总体积 ≤20MB；新增资源前先看现有资源能否复用。
+- 主包 / 单个分包 ≤2MB，全部分包合计 ≤30MB；新增资源前先看现有资源能否复用。
 - 避免在 `onPageScroll` 中做重计算；动画优先 CSS（≤300ms）。
 
 ## 6. 资源与配置
@@ -63,7 +63,7 @@ miniprogram/
 - 图片一律本地化（`assets/avatar`、`assets/demo`、`assets/inspiration`、`assets/wardrobe`、`assets/tabbar`），禁止 `picsum.photos` 等外链。
 - 主题色、tabBar、导航栏颜色在 `app.json` / `app.wxss` 统一定义，页面内不硬编码新的品牌色。
 - 云环境 ID、集合名、Storage key 集中定义在 `utils/store.js` 顶部常量，不在页面里散落。
-- 隐私授权：涉及相册 / 相机等接口，必须走已有隐私弹窗流程（`__usePrivacyCheck__` + `showPrivacyPopup`），不得绕过。
+- 隐私授权：涉及相册 / 相机等接口，先调用统一的隐私判断方法，未同意才弹隐私弹窗；弹窗「同意」按钮使用原生 `open-type="agreePrivacyAuthorization"`，不得绕过。
 
 ## 7. 错误处理与日志
 
@@ -84,10 +84,11 @@ miniprogram/
   4. 模拟器逐页走通：首页 → 衣橱 → 搭配 → 我的 → 各详情页；
   5. 控制台无 error；
   6. 断网 / 首次启动 / 空数据三种状态可用；
-  7. 文档（`docs/` 内当日编号文档）同步更新。
+  7. 文档（`docs/` 内当日编号文档）同步更新；
+  8. 执行强制代码审查（`miniprogram-dev-workflow` 第 5 节），未审查不得汇报为已完成。
 
 ## 9. Git
 
-- 提交前先与用户确认分支与账号。
+- 提交前先与用户确认分支与账号，并确认代码审查已通过。
 - 提交信息用中文，格式 `<type>: <主题>`（feat / fix / refactor / docs / style / chore）。
 - 只提交本次相关内容，禁止顺手提交无关改动或本地私有配置。

@@ -69,7 +69,7 @@
     <view class="section">
       <section-header title="共享衣橱" subtitle="{{sharedCount}} 个已共享" />
       <view class="cabinetCard" wx:for="{{wardrobes}}" wx:key="id">
-        <image class="cabinetCover" src="{{item.cover}}" mode="aspectFill" data-id="{{item.id}}" binderror="handleCoverError" />
+        <image class="cabinetCover" src="{{item.cover}}" mode="aspectFit" data-id="{{item.id}}" binderror="handleCoverError" />
         <view class="cabinetInfo">
           <text class="cabinetName">{{item.name}}</text>
           <text class="cabinetMeta">{{item.location ? item.location + ' · ' : ''}}{{item.count}} 件</text>

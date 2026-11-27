@@ -7,6 +7,8 @@ Page({
     id: '',
     notFound: false,
     item: null,
+    seasonText: '',
+    infoCompact: false,
     categoryLabel: '',
     categoryIcon: '',
     cabinetName: '未分配',
@@ -31,14 +33,22 @@ Page({
     // 单品可能属于个人区或家庭区：按归属查找，跨区入口进入也能正常展示
     const item = store.getItem(this.data.id);
     if (!item) {
-      this.setData({ notFound: true, item: null });
+      this.setData({ notFound: true, item: null, seasonText: '', infoCompact: false });
       return;
     }
     const cabinet = item.wardrobeId ? store.getCabinet(item.wardrobeId) : null;
     const meta = CATEGORY_META[item.category];
+    // 季节按存储顺序用顿号连接为一段文字；非法项忽略，空数组或缺失时整列隐藏
+    const seasons = Array.isArray(item.seasons) ? item.seasons : [];
+    const seasonText = seasons.filter((season) => typeof season === 'string' && season).join('、');
+    // 季节可多选（最多「春、夏、秋、冬」7 个字）：季节或颜色超过 6 个字时，等分列宽放不下，
+    // 三列文字统一降为 28rpx（保持同字号），保证完整显示；短数据保持 32rpx
+    const infoCompact = seasonText.length > 6 || String(item.color || '').length > 6;
     this.setData({
       notFound: false,
       item,
+      seasonText,
+      infoCompact,
       favorite: !!item.favorite,
       categoryLabel: meta ? meta.label : '',
       categoryIcon: meta ? meta.icon : '',

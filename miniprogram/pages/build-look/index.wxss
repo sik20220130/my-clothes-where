@@ -323,6 +323,29 @@
   font-size: 24rpx;
 }
 
+/* 备注（R51）：名称框正下方，标签与「谁可以看到」同级样式 */
+.noteBlock {
+  margin-top: 24rpx;
+}
+
+.noteLabel {
+  font-size: 24rpx;
+  color: #6b6480;
+}
+
+.noteInput {
+  width: 100%;
+  height: 174rpx;
+  margin-top: 16rpx;
+  padding: 20rpx;
+  background: #f7f4fc;
+  border-radius: 16rpx;
+  font-size: 24rpx;
+  line-height: 34rpx;
+  color: #2b2440;
+  box-sizing: border-box;
+}
+
 .scopeBlock {
   margin-top: 28rpx;
 }
@@ -363,6 +386,64 @@
   display: block;
   font-size: 22rpx;
   color: #9c95b0;
+}
+
+/* 选品搜索框：与衣橱页搜索框同款 */
+.searchWrap {
+  display: flex;
+  align-items: center;
+  height: 88rpx;
+  margin-top: 24rpx;
+  padding: 0 24rpx;
+  background: #ffffff;
+  border-radius: 48rpx;
+  box-shadow: 0 2rpx 12rpx rgba(0, 0, 0, 0.08);
+}
+
+.searchIcon {
+  position: relative;
+  width: 32rpx;
+  height: 32rpx;
+  margin-right: 12rpx;
+  flex-shrink: 0;
+  font-size: 0;
+}
+
+.searchIcon::before {
+  content: "";
+  position: absolute;
+  left: 1rpx;
+  top: 1rpx;
+  width: 21rpx;
+  height: 21rpx;
+  border: 3rpx solid #a79ec0;
+  border-radius: 50%;
+  box-sizing: border-box;
+}
+
+.searchIcon::after {
+  content: "";
+  position: absolute;
+  right: 2rpx;
+  bottom: 3rpx;
+  width: 11rpx;
+  height: 3rpx;
+  border-radius: 3rpx;
+  background: #a79ec0;
+  transform: rotate(45deg);
+}
+
+.searchInput {
+  flex: 1;
+  height: 88rpx;
+  margin-left: 16rpx;
+  font-size: 28rpx;
+  color: #2b2440;
+}
+
+.searchPlaceholder {
+  color: #9c95b0;
+  font-size: 24rpx;
 }
 
 .slotTabs {
@@ -413,9 +494,10 @@
   margin-top: 24rpx;
 }
 
+/* 每行固定 3 个：宽度预留 6rpx 余量，避免真机换算取整后第 3 个被挤到下一行 */
 .pickerItem {
   position: relative;
-  width: calc(33.33% - 10rpx);
+  width: calc(33.33% - 12rpx);
   box-sizing: border-box;
   margin-right: 15rpx;
   margin-bottom: 16rpx;

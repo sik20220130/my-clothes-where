@@ -9,8 +9,8 @@
   <view class="list">
     <view class="card" wx:for="{{wardrobes}}" wx:key="id">
       <view class="coverWrap">
-        <image class="cover" wx:if="{{item.cover}}" src="{{item.cover}}" mode="aspectFill" data-id="{{item.id}}" binderror="handleCoverError" />
-        <image class="cover" wx:else src="/assets/wardrobe/default-cover-34.png" mode="aspectFill" />
+        <image class="cover" wx:if="{{item.cover}}" src="{{item.cover}}" mode="aspectFit" data-id="{{item.id}}" binderror="handleCoverError" />
+        <image class="cover" wx:else src="/assets/wardrobe/default-cover-34.png" mode="aspectFit" />
         <view class="syncBadge" wx:if="{{item.syncState === 'pending'}}">
           <text class="syncBadgeText">封面未同步</text>
         </view>

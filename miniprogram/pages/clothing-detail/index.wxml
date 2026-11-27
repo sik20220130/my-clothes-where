@@ -10,7 +10,7 @@
   </block>
 
   <block wx:elif="{{item}}">
-    <image class="image" src="{{item.image}}" mode="aspectFill" />
+    <image class="image" src="{{item.image}}" mode="aspectFit" />
 
     <view class="content">
       <view class="card">
@@ -25,23 +25,26 @@
         <view class="syncTip" wx:if="{{item.syncState === 'pending'}}">
           <text class="syncTipText">图片未同步 · 联网后自动上传</text>
         </view>
-        <view class="chips">
-          <text class="chip" wx:for="{{item.seasons}}" wx:key="*this">{{item}}</text>
-        </view>
 
-        <view class="infoRow">
-          <view class="infoItem infoItemClickable" bindtap="toggleFavorite">
+        <!-- 信息行：爱心 → 季节 → 颜色 → 加入日期；无季节或无颜色时整列与前方分隔线一并隐藏 -->
+        <view class="infoRow {{infoCompact ? 'infoRowCompact' : ''}}">
+          <view class="infoItem infoItemHeart infoItemClickable" bindtap="toggleFavorite">
             <view class="infoHeartTap">
               <view class="infoHeart mw-icon {{favorite ? 'mw-icon-heart-fill' : 'mw-icon-heart'}}"></view>
             </view>
           </view>
+          <view class="infoDivider" wx:if="{{seasonText}}"></view>
+          <view class="infoItem infoItemSeason {{item.color ? '' : 'infoItemFlex'}}" wx:if="{{seasonText}}">
+            <text class="infoValue">{{seasonText}}</text>
+            <text class="infoLabel">季节</text>
+          </view>
           <view class="infoDivider" wx:if="{{item.color}}"></view>
-          <view class="infoItem" wx:if="{{item.color}}">
+          <view class="infoItem infoItemColor" wx:if="{{item.color}}">
             <text class="infoValue">{{item.color}}</text>
             <text class="infoLabel">颜色</text>
           </view>
           <view class="infoDivider" wx:if="{{item.color}}"></view>
-          <view class="infoItem">
+          <view class="infoItem infoItemDate">
             <text class="infoValue">{{item.addedAt}}</text>
             <text class="infoLabel">加入日期</text>
           </view>

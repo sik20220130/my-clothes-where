@@ -52,8 +52,8 @@
           data-id="{{item.id}}"
           bindtap="selectCabinet"
         >
-          <image class="cabinetCover" wx:if="{{item.cover}}" src="{{item.cover}}" mode="aspectFill" />
-          <image class="cabinetCover" wx:else src="/assets/wardrobe/default-cover-34.png" mode="aspectFill" />
+          <image class="cabinetCover" wx:if="{{item.cover}}" src="{{item.cover}}" mode="aspectFit" />
+          <image class="cabinetCover" wx:else src="/assets/wardrobe/default-cover-34.png" mode="aspectFit" />
           <view class="cabinetMask"></view>
           <view class="cabinetContent">
             <text class="cabinetTitle">{{item.name}}</text>
@@ -68,7 +68,7 @@
         <input
           class="searchInput"
           value="{{keyword}}"
-          placeholder="搜索单品名称 / 颜色 / 品牌"
+          placeholder="搜索单品名称 / 颜色 / 品牌 / 季节"
           placeholder-class="searchPlaceholder"
           confirm-type="search"
           bindinput="handleSearch"
@@ -86,6 +86,18 @@
           data-key="{{item.key}}"
           bindtap="selectCategory"
         >{{item.label}}</view>
+      </scroll-view>
+
+      <!-- 季节快捷筛选：单选，再次点击已选项回到「全部季节」 -->
+      <scroll-view class="chips chipsSeason" scroll-x>
+        <view class="chip {{activeSeason === 'all' ? 'chipActive' : ''}}" data-key="all" bindtap="selectSeason">全部季节</view>
+        <view
+          class="chip {{activeSeason === item ? 'chipActive' : ''}}"
+          wx:for="{{seasonList}}"
+          wx:key="*this"
+          data-key="{{item}}"
+          bindtap="selectSeason"
+        >{{item}}</view>
       </scroll-view>
   </view>
 
@@ -153,7 +165,7 @@
       wx:else
       illustration="search-empty"
       title="没有找到相关单品"
-      description="试试更换关键词、品类或衣橱筛选"
+      description="试试更换关键词、品类、颜色、季节或衣橱筛选"
       action-text="清除筛选"
       bind:action="resetFilter"
     />

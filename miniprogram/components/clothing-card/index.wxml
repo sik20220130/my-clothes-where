@@ -1,6 +1,6 @@
 <view class="card {{selected ? 'cardSelected' : ''}}" bindtap="handleTap">
   <view class="image-wrap">
-    <image class="image" wx:if="{{item.image}}" src="{{item.image}}" mode="aspectFill" binderror="handleImageError" />
+    <image class="image" wx:if="{{item.image}}" src="{{item.image}}" mode="aspectFit" binderror="handleImageError" />
     <view class="imagePlaceholder" wx:else>
       <view class="imagePlaceholderIcon mw-icon mw-icon-{{categoryIcon}}"></view>
     </view>

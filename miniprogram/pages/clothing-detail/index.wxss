@@ -13,7 +13,7 @@
 
 .content {
   position: relative;
-  margin-top: -60rpx;
+  margin-top: 24rpx;
   padding: 0 32rpx;
 }
 
@@ -87,19 +87,39 @@
   color: #b7791f;
 }
 
-.chips {
-  display: flex;
-  flex-wrap: wrap;
-  margin-top: 16rpx;
+/* 爱心列只占图标本身宽度（点击热区 88rpx），不再与其余列等分，把宽度让给文字列；
+   整列向左挪 16rpx（落在卡片内边距里，热区不变），再多让一点宽度给右侧 */
+.infoItemHeart {
+  flex: 0 0 auto;
+  margin-left: -16rpx;
 }
 
-.chip {
-  margin-right: 16rpx;
-  padding: 4rpx 16rpx;
-  border-radius: 999rpx;
-  background: #f3eefb;
-  font-size: 22rpx;
-  color: #7b5bd6;
+/* 季节与日期列按内容宽度显示，保证完整文字不被截断（季节可多选，最长「春、夏、秋、冬」）；
+   颜色列占剩余宽度，超长时省略；文字列左右各留 8rpx，不贴分隔线 */
+.infoItemSeason,
+.infoItemDate {
+  flex: 0 0 auto;
+}
+
+.infoItemSeason,
+.infoItemColor,
+.infoItemDate {
+  padding: 0 8rpx;
+}
+
+.infoItemSeason .infoValue,
+.infoItemDate .infoValue {
+  max-width: none;
+}
+
+/* 没有颜色时（三列），季节列占满剩余宽度，避免右侧留白 */
+.infoItemFlex {
+  flex: 1;
+}
+
+/* 季节或颜色较长时（如四季全选），三列文字统一降为 26rpx，保证颜色也完整显示且字号一致 */
+.infoRowCompact .infoValue {
+  font-size: 26rpx;
 }
 
 .infoRow {

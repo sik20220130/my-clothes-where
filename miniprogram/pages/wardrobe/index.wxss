@@ -294,6 +294,11 @@
   background: linear-gradient(135deg, #7b5bd6 0%, #a189ec 100%);
 }
 
+/* 季节筛选行：紧跟分类筛选行 */
+.chipsSeason {
+  margin-top: 16rpx;
+}
+
 .summary {
   display: flex;
   align-items: center;

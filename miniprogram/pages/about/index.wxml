@@ -9,6 +9,14 @@
     <text class="desc">衣物收纳、搭配记录与多衣橱管理，让你随时找到想穿的那一件。</text>
   </view>
 
+  <view class="card">
+    <text class="cardTitle">本次更新</text>
+    <view class="updateItem" wx:for="{{updates}}" wx:key="*this">
+      <text class="updateDot">·</text>
+      <text class="updateText">{{item}}</text>
+    </view>
+  </view>
+
   <view class="group">
     <view class="row rowLast" bindtap="handlePrivacy">
       <view class="rowIconWrap"><view class="rowIcon mw-icon mw-icon-info"></view></view>

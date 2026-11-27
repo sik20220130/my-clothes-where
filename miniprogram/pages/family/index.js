@@ -36,16 +36,28 @@ Page({
 
   onShow() {
     if (this.blocked) return;
-    // 已加入家庭时先核对成员关系：被移出或家庭已解散时立即清空本地共享数据
-    if (store.hasFamily()) {
-      store.syncFamilyMembership().then(() => this.load());
-      return;
-    }
-    this.load();
+    // 每次进入都先向云端核对成员关系（本地可能没有归属），再拉取最新共享数据
+    store
+      .syncFamilyMembership()
+      .then(() => this.refreshData())
+      .catch(() => null)
+      .then(() => this.load(true));
   },
 
   onPullDownRefresh() {
-    this.load().then(() => wx.stopPullDownRefresh());
+    this.refreshData()
+      .catch(() => null)
+      .then(() => this.load(true))
+      .then(() => wx.stopPullDownRefresh());
+  },
+
+  // 拉取失败时保留当前展示并提示，不清空本地数据
+  refreshData() {
+    return store.refreshFamilyData().catch((error) => {
+      console.error('[Family] 拉取家庭数据失败:', error);
+      wx.showToast({ title: '加载失败，请稍后重试', icon: 'none' });
+      return false;
+    });
   },
 
   onShareAppMessage() {
@@ -59,10 +71,18 @@ Page({
     };
   },
 
-  // 拉取家庭信息；失败时保持当前展示并提示
-  load() {
+  // 拉取家庭信息并同步共享数据；skipRefresh 用于调用方已经拉取过家庭数据的场景
+  load(skipRefresh) {
     return store
       .getFamilyInfo()
+      .then((family) =>
+        skipRefresh
+          ? family
+          : store
+              .refreshFamilyData()
+              .catch(() => null)
+              .then(() => family)
+      )
       .then((family) => {
         const view = family
           ? {
@@ -270,7 +290,7 @@ Page({
     const that = this;
     wx.showModal({
       title: '移除成员',
-      content: `确定将「${name}」移出家庭吗？移出后对方将无法查看共享衣橱，需要新的邀请码才能重新加入。`,
+      content: `确定将「${name}」移出家庭吗？移出后对方将无法查看共享衣橱，对方共享的衣橱会回到对方自己的衣橱中，需要新的邀请码才能重新加入。`,
       confirmText: '移除',
       confirmColor: '#f53f3f',
       cancelText: '取消',
@@ -320,7 +340,7 @@ Page({
     const that = this;
     wx.showModal({
       title: '退出家庭',
-      content: '退出后将无法查看家人的共享衣橱，你自己的衣橱不受影响，确定退出吗？',
+      content: '退出后将无法查看家人的共享衣橱，你共享到家庭的衣橱会回到你自己的衣橱中，确定退出吗？',
       confirmText: '退出',
       confirmColor: '#f53f3f',
       cancelText: '取消',

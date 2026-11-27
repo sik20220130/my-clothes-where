@@ -113,6 +113,20 @@ Page({
     wx.navigateTo({ url: '/pages/build-look/index' });
   },
 
+  // 悬浮「+」：800 毫秒内重复点击只响应一次，避免叠加打开多个新建搭配页
+  handleFabTap() {
+    if (this.fabLocked) return;
+    this.fabLocked = true;
+    setTimeout(() => {
+      this.fabLocked = false;
+    }, 800);
+    if (!this.data.canBuild) {
+      wx.showToast({ title: '先添加至少 2 件单品', icon: 'none' });
+      return;
+    }
+    this.goBuildLook();
+  },
+
   goAdd() {
     wx.navigateTo({ url: '/pages/add-clothing/index' });
   },

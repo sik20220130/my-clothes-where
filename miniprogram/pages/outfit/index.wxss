@@ -1,6 +1,7 @@
 .page {
   min-height: 100vh;
-  padding: 32rpx 32rpx 48rpx;
+  /* 底部留白保证最后一张搭配卡片不被悬浮按钮遮挡 */
+  padding: 32rpx 32rpx 300rpx;
   background: #f7f4fc;
 }
 
@@ -17,7 +18,13 @@
   color: #2f2a3d;
 }
 
+/* 「去搭配 ›」文字外扩热区至 44×44 以上，负外边距保持标题行原有高度 */
 .looksMore {
+  display: flex;
+  align-items: center;
+  min-height: 88rpx;
+  margin: -27rpx 0 -27rpx auto;
+  padding: 0 0 0 24rpx;
   font-size: 24rpx;
   color: #7b5bd6;
 }
@@ -79,4 +86,32 @@
   margin-left: 12rpx;
   font-size: 24rpx;
   color: #a35d14;
+}
+
+/* 悬浮新建按钮：与衣橱页「添加衣物」同规格同位置 */
+.fab {
+  position: fixed;
+  right: 32rpx;
+  bottom: calc(160rpx + env(safe-area-inset-bottom));
+  width: 104rpx;
+  height: 104rpx;
+  border-radius: 999rpx;
+  background: linear-gradient(135deg, #7b5bd6 0%, #a189ec 100%);
+  box-shadow: 0 8rpx 24rpx rgba(123, 91, 214, 0.4);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 10;
+  transition: all 0.25s ease;
+}
+.fab:active {
+  opacity: 0.9;
+  transform: scale(0.94);
+}
+
+.fabText {
+  font-size: 56rpx;
+  line-height: 1;
+  color: #ffffff;
+  margin-top: -6rpx;
 }

@@ -1,6 +1,6 @@
 const store = require('../../utils/store');
 const access = require('../../utils/cloud');
-const { CATEGORY_LIST } = require('../../utils/category');
+const { CATEGORY_LIST, SEASON_LIST, matchItemKeyword } = require('../../utils/category');
 
 // 每页 40 件；单次批量最多 200 件
 const PAGE_SIZE = 40;
@@ -21,10 +21,12 @@ Page({
     hasMore: false,
     keyword: '',
     activeCategory: 'all',
+    activeSeason: 'all',
     activeCabinet: 'all',
     favoriteOnly: false,
     hasFilter: false,
     categoryList: CATEGORY_LIST,
+    seasonList: SEASON_LIST,
     // 批量模式
     batchMode: false,
     selectedIds: [],
@@ -53,7 +55,8 @@ Page({
         favoriteOnly: true,
         activeCabinet: 'all',
         keyword: '',
-        activeCategory: 'all'
+        activeCategory: 'all',
+        activeSeason: 'all'
       });
     } else if (filter === '__all__') {
       // 首页统计条「查看全部」：恢复全部筛选
@@ -62,7 +65,8 @@ Page({
         favoriteOnly: false,
         activeCabinet: 'all',
         keyword: '',
-        activeCategory: 'all'
+        activeCategory: 'all',
+        activeSeason: 'all'
       });
     } else if (filter) {
       // 衣橱管理页「查看单品」：只显示该衣橱内的单品
@@ -71,7 +75,8 @@ Page({
         favoriteOnly: false,
         activeCabinet: filter,
         keyword: '',
-        activeCategory: 'all'
+        activeCategory: 'all',
+        activeSeason: 'all'
       });
     }
     this.refresh();
@@ -166,6 +171,7 @@ Page({
       {
         keyword: '',
         activeCategory: 'all',
+        activeSeason: 'all',
         activeCabinet: 'all',
         favoriteOnly: false
       },
@@ -175,18 +181,17 @@ Page({
 
   // resetPage=true 时回到第 1 页；分页只切片，不改数据源
   applyFilter(resetPage) {
-    const { items, keyword, activeCategory, activeCabinet, favoriteOnly } = this.data;
-    const kw = keyword.trim();
+    const { items, keyword, activeCategory, activeCabinet, favoriteOnly, activeSeason } = this.data;
     const filtered = items.filter((item) => {
       const matchCabinet = activeCabinet === 'all' || item.wardrobeId === activeCabinet;
       const matchFavorite = !favoriteOnly || !!item.favorite;
       const matchCategory = activeCategory === 'all' || item.category === activeCategory;
-      const matchKeyword =
-        !kw ||
-        (item.name || '').indexOf(kw) >= 0 ||
-        (item.color || '').indexOf(kw) >= 0 ||
-        (item.brand || '').indexOf(kw) >= 0;
-      return matchCabinet && matchFavorite && matchCategory && matchKeyword;
+      // 多季节单品任一项等于所选季节即命中
+      const matchSeason =
+        activeSeason === 'all' ||
+        (Array.isArray(item.seasons) && item.seasons.indexOf(activeSeason) >= 0);
+      const matchKeyword = matchItemKeyword(item, keyword);
+      return matchCabinet && matchFavorite && matchCategory && matchSeason && matchKeyword;
     });
     this.filteredAll = filtered;
     const visibleCount = resetPage === true ? PAGE_SIZE : this.data.visibleCount;
@@ -196,8 +201,9 @@ Page({
       filtered: filtered.slice(0, visibleCount),
       hasMore: visibleCount < filtered.length,
       hasFilter:
-        kw.length > 0 ||
+        keyword.trim().length > 0 ||
         activeCategory !== 'all' ||
+        activeSeason !== 'all' ||
         activeCabinet !== 'all' ||
         favoriteOnly
     });
@@ -240,6 +246,12 @@ Page({
     this.setFilter({ activeCategory: event.currentTarget.dataset.key });
   },
 
+  // 季节筛选单选：再次点击已选季节回到「全部季节」
+  selectSeason(event) {
+    const key = event.currentTarget.dataset.key;
+    this.setFilter({ activeSeason: key === this.data.activeSeason ? 'all' : key });
+  },
+
   toggleFavoriteFilter() {
     this.setData({ favoriteOnly: !this.data.favoriteOnly }, () => this.refresh());
   },
@@ -249,6 +261,7 @@ Page({
     this.setFilter({
       keyword: '',
       activeCategory: 'all',
+      activeSeason: 'all',
       activeCabinet: 'all',
       favoriteOnly: false
     });

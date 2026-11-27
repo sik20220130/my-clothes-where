@@ -12,10 +12,10 @@ description: "CloudBase backend standards: data contract, collection permissions
 | 项 | 约定 |
 | --- | --- |
 | 环境 ID | `cloud1-d5ghmekgecd229e76`（常量 `CLOUD_ENV`，不得散落） |
-| 业务集合 | `wardrobe_data`（每用户一条文档） |
+| 业务集合 | `wardrobe_data`（个人 / 家庭数据文档，仅创建者可读写）、`feedback`（所有用户不可读写，仅云函数）、`users` / `whitelist` / `counters`（仅云函数） |
 | 本地缓存 key | `magic_wardrobe_data_v2` |
-| 数据权限 | 仅创建者可读写（自读自写） |
-| 图片存储 | 云存储，按 `items/<id>-<ts>.<ext>` 等业务前缀组织 |
+| 数据权限 | 业务文档仅创建者可读写；云函数代写的集合设为所有用户不可读写 |
+| 图片存储 | 云存储 `wardrobe/` 前缀；权限仅创建者可读写且免费套餐不可修改，跨用户访问走云函数换取临时链接 |
 
 - 环境 ID、集合名、缓存 key、并发数统一在 store.js 顶部以常量声明。
 - 新增集合前先评估能否并入现有文档结构；确需新增时同步更新数据契约文档与权限配置。
@@ -57,7 +57,9 @@ description: "CloudBase backend standards: data contract, collection permissions
 
 ## 5. 云函数（仅必要时）
 
-- 默认不用云函数；只有客户端无法安全完成的逻辑（跨用户操作、密钥、批量维护）才新增。
+- 现有云函数：`user`（用户身份与管理员白名单）、`family`（家庭共享与跨用户图片链接）、`submit-feedback`（意见反馈）。只在客户端无法安全完成的逻辑（跨用户操作、密钥、批量维护）上新增云函数。
+- 部署：目录无 `node_modules` 时必须云端安装依赖（命令行 `--remote-npm-install true`）；函数处于 Updating 状态时等待变为 Active 再部署。
+- 调用参数扁平传递：客户端传 `{ action, ...字段 }`，云函数直接读 `event.action`、`event.<字段>`，不要包成 `payload`。
 - 命名 kebab-case，单函数单一职责；入口文件 `index.js`，依赖锁定版本。
 - 必须幂等：重复调用结果一致；必须校验入参类型、长度、归属。
 - 统一返回 `{ code, message, data }`：`code=0` 成功，非 0 为业务错误；不把原始堆栈返回给客户端。
@@ -99,4 +101,10 @@ description: "CloudBase backend standards: data contract, collection permissions
 5. 图片是否落盘 + 上传 + 回写 fileID + 失败标记；
 6. 删除是否级联清理存储；
 7. 失败是否有用户可理解提示 + 可检索日志；
-8. 是否无密钥、无第三方服务、权限未放宽。
+8. 是否无密钥、无第三方服务、权限未放宽；
+9. 是否已执行强制代码审查（`miniprogram-dev-workflow` 第 5 节），未审查不得汇报为已完成。
+
+## 10. 直接操作云数据库的禁令
+
+- 严禁在未确认写入语义的情况下直接写业务文档：`update` 可能是整份替换，会清掉未传入的字段（本项目曾因此丢过数据）。
+- 优先通过小程序自身的接口或云函数改数据；确需直接操作时，先导出快照、先在小范围验证语义，并征得用户确认。

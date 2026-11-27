@@ -50,4 +50,9 @@
     action-text="{{canBuild ? '新建搭配' : '去添加单品'}}"
     bind:action="handleEmptyAction"
   />
+
+  <!-- 悬浮新建入口（R51）：任何状态下都显示，单品不足 2 件时提示并停留 -->
+  <view class="fab" bindtap="handleFabTap">
+    <text class="fabText">+</text>
+  </view>
 </view>

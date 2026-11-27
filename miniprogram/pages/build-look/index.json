@@ -1,6 +1,7 @@
 {
   "navigationBarTitleText": "搭配工坊",
   "usingComponents": {
-    "privacy-popup": "/components/privacy-popup/index"
+    "privacy-popup": "/components/privacy-popup/index",
+    "empty-state": "/components/empty-state/index"
   }
 }

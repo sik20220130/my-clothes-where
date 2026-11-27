@@ -2,7 +2,7 @@
   <view class="block">
     <text class="fieldLabel">单品照片</text>
     <view class="imagePicker" bindtap="handleImageAreaTap">
-      <image class="imagePreview" wx:if="{{image}}" src="{{image}}" mode="aspectFill" binderror="handleImageError" />
+      <image class="imagePreview" wx:if="{{image}}" src="{{image}}" mode="aspectFit" binderror="handleImageError" />
       <view class="imageEmpty" wx:else>
         <view class="imageEmptyIcon">
           <view class="imageEmptyGlyph mw-icon mw-icon-camera"></view>

@@ -42,6 +42,7 @@
   color: #ffffff;
 }
 
+/* 容器高度不变，3:4 竖图完整显示（两侧留底色），不再二次裁切 */
 .image-wrap {
   position: relative;
   width: 100%;

@@ -8,6 +8,7 @@ Page({
     notFound: false,
     look: null,
     title: '',
+    note: '',
     cover: '',
     favorite: false,
     pendingCover: false,
@@ -50,10 +51,13 @@ Page({
         other.items.push({ id: itemId, name: '单品已删除', image: '', missing: true });
         return;
       }
-      const meta = { id: item.id, name: item.name, image: item.image, missing: false };
+      const meta = { id: item.id, name: item.name, image: item.image, missing: false, label: '' };
       const slotKey = getSlotKeyForCategory(item.category);
       const group = groups.find((current) => current.key === slotKey);
-      (group || other).items.push(meta);
+      const target = group || other;
+      // 分类名跟随单品显示（列表已改为横向连续排列，不再有分组标题）
+      meta.label = target.label;
+      target.items.push(meta);
     });
 
     const visibleGroups = groups.filter((group) => group.items.length);
@@ -65,6 +69,8 @@ Page({
       notFound: false,
       look: { id: look.id },
       title: look.name || '未命名搭配',
+      // 没有备注时详情不渲染备注区块
+      note: look.note || '',
       cover: pickLookCover(look, pickerItems),
       favorite: look.favorite === true,
       canDelete: store.canDeleteLook(look),

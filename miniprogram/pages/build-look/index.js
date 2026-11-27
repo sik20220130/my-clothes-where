@@ -2,21 +2,28 @@ const store = require('../../utils/store');
 const security = require('../../utils/security');
 const media = require('../../utils/media');
 const { formatYMD } = require('../../utils/date');
-const { SLOT_LIST, getSlotKeyForCategory } = require('../../utils/category');
+const { SLOT_LIST, getSlotKeyForCategory, matchItemKeyword } = require('../../utils/category');
 
 const SLOTS = SLOT_LIST;
+// 选品搜索防抖 300 毫秒；清空关键词时立即恢复
+const SEARCH_DEBOUNCE = 300;
 
 Page({
   data: {
     slots: SLOTS,
     activeSlot: 'top',
     lookName: '',
+    lookNote: '',
     cover: '',
     boardSlots: [],
     accessoryThumbs: [],
     missingItems: [],
     selectedCount: 0,
     pickerItems: [],
+    // 选品搜索：仅作用于当前分类标签
+    pickerKeyword: '',
+    // 当前分类标签下的全部单品数，为 0 时不显示搜索框
+    slotTotal: 0,
     saveDisabled: true,
     saving: false,
     showPrivacy: false,
@@ -83,6 +90,7 @@ Page({
       });
       this.setData({
         lookName: editingLook.name || '',
+        lookNote: editingLook.note || '',
         cover: editingLook.cover || ''
       });
     }
@@ -115,8 +123,10 @@ Page({
     });
 
     const activeIds = selected[activeSlot] || [];
-    const pickerItems = items
-      .filter((item) => activeMeta.categories.indexOf(item.category) >= 0)
+    // 搜索只缩小选品区的显示范围，已选单品与件数不受影响
+    const slotItems = items.filter((item) => activeMeta.categories.indexOf(item.category) >= 0);
+    const pickerItems = slotItems
+      .filter((item) => matchItemKeyword(item, this.data.pickerKeyword))
       .map((item) => ({
         id: item.id,
         name: item.name,
@@ -135,6 +145,7 @@ Page({
       // 已删除单品占位条，默认保留，可逐件移除
       missingItems: (this.missingIds || []).map((id) => ({ id })),
       pickerItems,
+      slotTotal: slotItems.length,
       selectedCount,
       saveDisabled: selectedCount < 2
     });
@@ -149,6 +160,12 @@ Page({
     wx.showToast({ title: '已移除', icon: 'none' });
   },
 
+  // 切换分类标签：清空关键词，显示新分类的全部单品
+  switchSlot(key) {
+    this.clearSearchTimer();
+    this.setData({ activeSlot: key, pickerKeyword: '' }, () => this.syncView());
+  },
+
   handleSlotTap(event) {
     const key = event.currentTarget.dataset.key;
     const ids = this.selected[key] || [];
@@ -157,11 +174,37 @@ Page({
       this.syncView();
       return;
     }
-    this.setData({ activeSlot: key }, () => this.syncView());
+    this.switchSlot(key);
   },
 
   selectSlotTab(event) {
-    this.setData({ activeSlot: event.currentTarget.dataset.key }, () => this.syncView());
+    this.switchSlot(event.currentTarget.dataset.key);
+  },
+
+  clearSearchTimer() {
+    if (this.searchTimer) {
+      clearTimeout(this.searchTimer);
+      this.searchTimer = null;
+    }
+  },
+
+  onUnload() {
+    this.clearSearchTimer();
+  },
+
+  // 选品搜索：输入停止 300 毫秒后筛选；清空后立即恢复
+  handlePickerSearch(event) {
+    const pickerKeyword = event.detail.value;
+    this.clearSearchTimer();
+    if (!pickerKeyword) {
+      this.setData({ pickerKeyword }, () => this.syncView());
+      return;
+    }
+    this.setData({ pickerKeyword });
+    this.searchTimer = setTimeout(() => {
+      this.searchTimer = null;
+      this.syncView();
+    }, SEARCH_DEBOUNCE);
   },
 
   handlePickerSelect(event) {
@@ -216,6 +259,10 @@ Page({
 
   handleNameInput(event) {
     this.setData({ lookName: event.detail.value });
+  },
+
+  handleNoteInput(event) {
+    this.setData({ lookNote: event.detail.value });
   },
 
   // 归属选择：非创建者编辑他人家庭搭配时只读
@@ -317,9 +364,13 @@ Page({
       return;
     }
 
-    // 名称可留空：留空自动命名「我的搭配N」；名称允许重复，不做同名拦截
-    const resolved = store.resolveLookName(this.data.lookName);
-    const name = resolved.name;
+    // 名称必填（R51）：去首尾空格后为空则拦截；名称允许重复，不做同名拦截
+    const name = store.resolveLookName(this.data.lookName).name;
+    if (!name) {
+      wx.showToast({ title: '请填写名称', icon: 'none' });
+      return;
+    }
+    const note = String(this.data.lookNote || '').trim();
     const itemIds = selectedItems.map((item) => item.id);
     // 缺失单品默认保留：用户未主动移除时，原 id 不被静默清除
     (this.missingIds || []).forEach((id) => {
@@ -340,8 +391,12 @@ Page({
     this.setData({ saving: true });
     wx.showLoading({ title: '保存中', mask: true });
 
-    // 文字先送审；命中违规中止保存，检测异常按放行处理
-    security.checkTexts([{ key: 'name', content: name }], 3).then((result) => {
+    // 名称与备注一并送审；任一命中违规中止保存，检测异常按放行处理
+    const texts = [
+      { key: 'name', content: name },
+      { key: 'note', content: note }
+    ];
+    security.checkTexts(texts, 3).then((result) => {
       if (result.risky.length) {
         wx.hideLoading();
         this.setData({ saving: false });
@@ -352,12 +407,13 @@ Page({
       const finalize = (finalCover) => {
         wx.hideLoading();
         if (this.editingLook) {
-          store.updateLook({ id: this.editingLook.id, name, itemIds, cover: finalCover, scope });
+          store.updateLook({ id: this.editingLook.id, name, note, itemIds, cover: finalCover, scope });
           wx.showToast({ title: '搭配已更新', icon: 'success', duration: 800 });
         } else {
           store.addLook({
             id: this.draftId,
             name,
+            note,
             itemIds,
             cover: finalCover,
             scope,

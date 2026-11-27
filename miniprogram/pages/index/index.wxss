@@ -233,8 +233,9 @@
   margin: 0 -8rpx;
 }
 
+/* 首页搭配卡片每行 2 个，封面更大更清晰（搭配页仍为每行 3 个） */
 .gridItem {
-  width: 33.333%;
+  width: 50%;
   padding: 0 8rpx;
   margin-bottom: 16rpx;
 }
