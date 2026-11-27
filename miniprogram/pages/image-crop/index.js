@@ -1,23 +1,28 @@
 // ============================================
-// 图片裁切页（R15 / R20）
-// 取景框固定，图片可拖动 / 双指缩放，导出 JPEG 质量 80
-// 单品 3:4（1200 × 1600）、衣橱封面 15:8（1600 × 853）、搭配封面 4:5（1280 × 1600）、头像 1:1（512 × 512）
+// 图片裁切页（R15 / R20 / R40）
+// 取景框固定，图片可拖动 / 双指缩放，导出 JPEG 质量 0.9（衣橱封面 0.8）
+// 单品 3:4（1440 × 1920）、衣橱封面 3:4（1200 × 1600）、搭配封面 4:5（1536 × 1920）、头像 1:1（800 × 800）
 
-const PRE_SCALE_LIMIT = 2400;
+const PRE_SCALE_LIMIT = 3200;
 const BOTTOM_BAR_HEIGHT = 96;
 
 const OUTPUT_SIZE = {
-  item: { width: 1200, height: 1600 },
-  cover: { width: 1600, height: 853 },
-  look: { width: 1280, height: 1600 },
-  avatar: { width: 512, height: 512 }
+  item: { width: 1440, height: 1920 },
+  cover: { width: 1200, height: 1600 },
+  look: { width: 1536, height: 1920 },
+  avatar: { width: 800, height: 800 }
 };
 
 const FRAME_RATIO = {
   item: 3 / 4,
-  cover: 15 / 8,
+  cover: 3 / 4,
   look: 4 / 5,
   avatar: 1
+};
+
+// 导出质量：衣橱封面 0.8，其余 0.9
+const OUTPUT_QUALITY = {
+  cover: 0.8
 };
 
 Page({
@@ -245,6 +250,26 @@ Page({
     const frameRight = frameLeft + frameWidth;
     const frameBottom = frameTop + frameHeight;
     ctx.save();
+    // 头像最终为圆形展示，裁切时同步按圆形预览可见范围
+    if (this.mode === 'avatar') {
+      const centerX = frameLeft + frameWidth / 2;
+      const centerY = frameTop + frameHeight / 2;
+      const radius = frameWidth / 2;
+      // 外矩形与圆形组成一条路径，用 evenodd 挖空圆形，圆外才会被压暗
+      ctx.fillStyle = 'rgba(10, 6, 20, 0.56)';
+      ctx.beginPath();
+      ctx.rect(0, 0, stageWidth, stageHeight);
+      ctx.arc(centerX, centerY, radius, 0, Math.PI * 2, true);
+      ctx.closePath();
+      ctx.fill('evenodd');
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.92)';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(centerX, centerY, radius, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+      return;
+    }
     ctx.fillStyle = 'rgba(10, 6, 20, 0.56)';
     ctx.fillRect(0, 0, stageWidth, frameTop);
     ctx.fillRect(0, frameBottom, stageWidth, Math.max(stageHeight - frameBottom, 0));
@@ -332,21 +357,22 @@ Page({
     this.exporting = true;
     const { frameLeft, frameTop, frameWidth, frameHeight } = this.data;
     const size = OUTPUT_SIZE[this.mode] || OUTPUT_SIZE.item;
-    const dpr = this.dpr || 1;
     // 导出前只保留图片层，导出完成后恢复遮罩
     this.drawImageLayer();
     wx.showLoading({ title: '处理中', mask: true });
-    wx.canvasToTempFilePath(
-      {
+    // 官方要求绘制完成后导出，否则可能拿到空白或上一帧画面
+    const doExport = () => {
+      // x/y/width/height 为画布逻辑坐标，不能乘像素比，否则会截取到取景框外区域并导致模糊
+      wx.canvasToTempFilePath({
         canvas: this.canvas,
-        x: frameLeft * dpr,
-        y: frameTop * dpr,
-        width: frameWidth * dpr,
-        height: frameHeight * dpr,
+        x: frameLeft,
+        y: frameTop,
+        width: frameWidth,
+        height: frameHeight,
         destWidth: size.width,
         destHeight: size.height,
         fileType: 'jpg',
-        quality: 0.8,
+        quality: OUTPUT_QUALITY[this.mode] || 0.9,
         success: (res) => {
           wx.hideLoading();
           this.exporting = false;
@@ -364,8 +390,12 @@ Page({
           this.draw();
           wx.showToast({ title: '裁切失败，请重试', icon: 'none' });
         }
-      },
-      this
-    );
+      });
+    };
+    if (this.canvas && typeof this.canvas.requestAnimationFrame === 'function') {
+      this.canvas.requestAnimationFrame(doExport);
+      return;
+    }
+    setTimeout(doExport, 16);
   }
 });

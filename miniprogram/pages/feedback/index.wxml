@@ -30,7 +30,7 @@
         placeholder-class="placeholder"
         bindinput="handleContentInput"
       />
-      <text class="counter">{{contentLength}}/300</text>
+      <text class="counter">已输入 {{contentLength}}/300</text>
     </view>
     <text class="hint" wx:if="{{contentLength < 10}}">请至少输入 10 个字</text>
   </view>

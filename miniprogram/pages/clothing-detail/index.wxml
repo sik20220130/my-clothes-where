@@ -31,15 +31,16 @@
 
         <view class="infoRow">
           <view class="infoItem infoItemClickable" bindtap="toggleFavorite">
-            <view class="infoHeart mw-icon {{favorite ? 'mw-icon-heart-fill' : 'mw-icon-heart'}}"></view>
-            <text class="infoLabel">{{favorite ? '已喜欢' : '标记喜欢'}}</text>
+            <view class="infoHeartTap">
+              <view class="infoHeart mw-icon {{favorite ? 'mw-icon-heart-fill' : 'mw-icon-heart'}}"></view>
+            </view>
           </view>
-          <view class="infoDivider"></view>
-          <view class="infoItem">
+          <view class="infoDivider" wx:if="{{item.color}}"></view>
+          <view class="infoItem" wx:if="{{item.color}}">
             <text class="infoValue">{{item.color}}</text>
             <text class="infoLabel">颜色</text>
           </view>
-          <view class="infoDivider"></view>
+          <view class="infoDivider" wx:if="{{item.color}}"></view>
           <view class="infoItem">
             <text class="infoValue">{{item.addedAt}}</text>
             <text class="infoLabel">加入日期</text>
@@ -56,21 +57,45 @@
         <text class="noteLabel">搭配备注</text>
         <text class="noteText">{{item.note}}</text>
       </view>
-
-      <text class="deleteText" bindtap="handleDelete">删除这件单品</text>
     </view>
 
     <view class="actionBar">
-      <view class="ghostBtn" bindtap="goEdit">
-        <text class="ghostBtnText">编辑</text>
+      <view class="barBtn ghostBtn" bindtap="goEdit">
+        <text class="barBtnText">编辑</text>
       </view>
-      <view class="ghostBtn" bindtap="handleTransfer">
-        <text class="ghostBtnText">转移</text>
+      <view class="barBtn ghostBtn" bindtap="handleTransfer">
+        <text class="barBtnText">转移</text>
       </view>
-      <view class="primaryBtn" bindtap="toggleFavorite">
-        <view class="primaryBtnIcon mw-icon {{favorite ? 'mw-icon-heart-fill' : 'mw-icon-heart'}}"></view>
-        <text class="primaryBtnText">{{favorite ? '已喜欢' : '标记喜欢'}}</text>
+      <view class="barBtn likeBtn" bindtap="toggleFavorite">
+        <text class="likeBtnText">{{favorite ? '取消喜欢' : '添加喜欢'}}</text>
+      </view>
+      <view class="barBtn deleteBtn" bindtap="handleDelete">
+        <text class="deleteBtnText">删除</text>
       </view>
     </view>
   </block>
+
+  <view class="deleteMask" wx:if="{{showDeleteModal}}" catchtap="handleDeleteCancel">
+    <view class="deleteModal" catchtap="noop">
+      <text class="deleteTitle">{{deleteTitle}}</text>
+      <view class="deleteLookTip" wx:if="{{deleteLookCount === 1}}">
+        <image
+          class="deleteLookThumb"
+          src="{{deleteLookCover}}"
+          mode="aspectFill"
+          binderror="handleDeleteCoverError"
+        />
+        <text class="deleteLookText">这件单品在『{{deleteLookName}}』里</text>
+      </view>
+      <text class="deleteDesc">删除后，搭配中会显示为『单品已删除』</text>
+      <view class="deleteActions">
+        <view class="deleteBtn deleteCancelBtn" catchtap="handleDeleteCancel">
+          <text class="deleteCancelText">取消</text>
+        </view>
+        <view class="deleteBtn deleteConfirmBtn" catchtap="handleDeleteConfirm">
+          <text class="deleteConfirmText">仍要删除</text>
+        </view>
+      </view>
+    </view>
+  </view>
 </view>

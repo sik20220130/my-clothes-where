@@ -1,21 +1,47 @@
 const store = require('../../utils/store');
+const access = require('../../utils/cloud');
 const { CATEGORY_LIST } = require('../../utils/category');
+
+// 每页 40 件；单次批量最多 200 件
+const PAGE_SIZE = 40;
+const BATCH_MAX = 200;
+const SEARCH_DEBOUNCE = 300;
+
+const cachedAccess = access.getCachedAccess();
 
 Page({
   data: {
     items: [],
     wardrobes: [],
     cabinetCounts: {},
+    // filtered 仅保存当前页切片，全量结果存在 this.filteredAll
     filtered: [],
+    filteredTotal: 0,
+    visibleCount: PAGE_SIZE,
+    hasMore: false,
     keyword: '',
     activeCategory: 'all',
     activeCabinet: 'all',
     favoriteOnly: false,
     hasFilter: false,
-    categoryList: CATEGORY_LIST
+    categoryList: CATEGORY_LIST,
+    // 批量模式
+    batchMode: false,
+    selectedIds: [],
+    selectedMap: {},
+    selectedCount: 0,
+    allSelected: false,
+    moveSheetVisible: false,
+    moveTargets: [],
+    // 云端同步失败提示（本地已保存，点击可重试）
+    syncFailed: false,
+    syncing: false,
+    // 批量与同步状态属于 1.1，仅白名单用户可见
+    whitelisted: cachedAccess.whitelisted
   },
 
   onShow() {
+    this.loadAccess();
     const app = getApp();
     const filter = app.globalData.wardrobeFilter;
     if (filter === '__favorite__') {
@@ -35,8 +61,56 @@ Page({
         keyword: '',
         activeCategory: 'all'
       });
+    } else if (filter) {
+      // 衣橱管理页「查看单品」：只显示该衣橱内的单品
+      app.globalData.wardrobeFilter = null;
+      this.setData({
+        favoriteOnly: false,
+        activeCabinet: filter,
+        keyword: '',
+        activeCategory: 'all'
+      });
     }
     this.refresh();
+  },
+
+  // 白名单状态：先用缓存渲染，异步刷新后更新入口
+  loadAccess() {
+    this.applyAccess(access.getCachedAccess());
+    access.checkWhitelist(false).then((result) => this.applyAccess(result));
+  },
+
+  applyAccess(result) {
+    const whitelisted = result.whitelisted === true;
+    this.setData({
+      whitelisted,
+      syncFailed: whitelisted && store.getSyncStatus().state === 'failed'
+    });
+  },
+
+  onUnload() {
+    this.clearSearchTimer();
+  },
+
+  onHide() {
+    this.clearSearchTimer();
+  },
+
+  // 触底加载下一批，每次 +40
+  onReachBottom() {
+    this.loadMore();
+  },
+
+  loadMore() {
+    const total = this.data.filteredTotal;
+    const current = this.data.visibleCount;
+    if (current >= total) return;
+    const next = Math.min(current + PAGE_SIZE, total);
+    this.setData({
+      visibleCount: next,
+      filtered: (this.filteredAll || []).slice(0, next),
+      hasMore: next < total
+    });
   },
 
   refresh() {
@@ -54,17 +128,18 @@ Page({
     this.setData(
       {
         items,
-        activeCabinet:
-          activeCabinet === 'all' || cabinetExists ? activeCabinet : 'all',
+        activeCabinet: activeCabinet === 'all' || cabinetExists ? activeCabinet : 'all',
         wardrobes: wardrobes.map((cabinet) =>
           Object.assign({}, cabinet, { count: cabinetCounts[cabinet.id] || 0 })
-        )
+        ),
+        syncFailed: this.data.whitelisted && store.getSyncStatus().state === 'failed'
       },
-      () => this.applyFilter()
+      () => this.applyFilter(true)
     );
   },
 
-  applyFilter() {
+  // resetPage=true 时回到第 1 页；分页只切片，不改数据源
+  applyFilter(resetPage) {
     const { items, keyword, activeCategory, activeCabinet, favoriteOnly } = this.data;
     const kw = keyword.trim();
     const filtered = items.filter((item) => {
@@ -73,40 +148,75 @@ Page({
       const matchCategory = activeCategory === 'all' || item.category === activeCategory;
       const matchKeyword =
         !kw ||
-        item.name.indexOf(kw) >= 0 ||
-        item.color.indexOf(kw) >= 0 ||
-        item.brand.indexOf(kw) >= 0;
+        (item.name || '').indexOf(kw) >= 0 ||
+        (item.color || '').indexOf(kw) >= 0 ||
+        (item.brand || '').indexOf(kw) >= 0;
       return matchCabinet && matchFavorite && matchCategory && matchKeyword;
     });
-
+    this.filteredAll = filtered;
+    const visibleCount = resetPage === true ? PAGE_SIZE : this.data.visibleCount;
     this.setData({
-      filtered,
+      filteredTotal: filtered.length,
+      visibleCount,
+      filtered: filtered.slice(0, visibleCount),
+      hasMore: visibleCount < filtered.length,
       hasFilter:
-        kw.length > 0 || activeCategory !== 'all' || activeCabinet !== 'all' || favoriteOnly
+        kw.length > 0 ||
+        activeCategory !== 'all' ||
+        activeCabinet !== 'all' ||
+        favoriteOnly
     });
   },
 
+  clearSearchTimer() {
+    if (this.searchTimer) {
+      clearTimeout(this.searchTimer);
+      this.searchTimer = null;
+    }
+  },
+
+  // 批量态切换筛选后，已选集合可能超出新结果，统一清空
+  batchSelectionReset() {
+    if (!this.data.batchMode) return {};
+    return { selectedIds: [], selectedMap: {}, selectedCount: 0, allSelected: false };
+  },
+
+  // 筛选变化：回到第 1 页，批量态同时清空已选
+  setFilter(patch) {
+    this.setData(Object.assign({}, patch, this.batchSelectionReset()), () => this.applyFilter(true));
+  },
+
+  // 搜索防抖 300ms：输入期间保留上一次结果，不出现空态闪烁
   handleSearch(event) {
-    this.setData({ keyword: event.detail.value }, () => this.applyFilter());
+    const keyword = event.detail.value;
+    this.setData(Object.assign({ keyword }, this.batchSelectionReset()));
+    this.clearSearchTimer();
+    this.searchTimer = setTimeout(() => {
+      this.searchTimer = null;
+      this.applyFilter(true);
+    }, SEARCH_DEBOUNCE);
   },
 
   selectCabinet(event) {
-    this.setData({ activeCabinet: event.currentTarget.dataset.id }, () => this.applyFilter());
+    this.setFilter({ activeCabinet: event.currentTarget.dataset.id });
   },
 
   selectCategory(event) {
-    this.setData({ activeCategory: event.currentTarget.dataset.key }, () => this.applyFilter());
+    this.setFilter({ activeCategory: event.currentTarget.dataset.key });
   },
 
   toggleFavoriteFilter() {
-    this.setData({ favoriteOnly: !this.data.favoriteOnly }, () => this.applyFilter());
+    this.setFilter({ favoriteOnly: !this.data.favoriteOnly });
   },
 
   resetFilter() {
-    this.setData(
-      { keyword: '', activeCategory: 'all', activeCabinet: 'all', favoriteOnly: false },
-      () => this.applyFilter()
-    );
+    this.clearSearchTimer();
+    this.setFilter({
+      keyword: '',
+      activeCategory: 'all',
+      activeCabinet: 'all',
+      favoriteOnly: false
+    });
   },
 
   handleFavorite(event) {
@@ -118,6 +228,10 @@ Page({
 
   goDetail(event) {
     const { item } = event.detail;
+    if (this.data.batchMode) {
+      this.toggleSelect(item.id);
+      return;
+    }
     wx.navigateTo({ url: `/pages/clothing-detail/index?id=${item.id}` });
   },
 
@@ -152,6 +266,156 @@ Page({
   },
 
   goManage() {
+    if (this.data.batchMode) return;
     wx.navigateTo({ url: '/pages/wardrobe-manage/index' });
+  },
+
+  // 同步失败横幅：手动重试一次，成功后横幅消失
+  handleRetrySync() {
+    if (this.data.syncing) return;
+    this.setData({ syncing: true });
+    store
+      .retrySync(true)
+      .then(() => {
+        this.setData({ syncing: false });
+        this.refresh();
+        wx.showToast({
+          title: store.getSyncStatus().state === 'failed' ? '仍未同步，请稍后重试' : '同步完成',
+          icon: 'none'
+        });
+      })
+      .catch(() => {
+        this.setData({ syncing: false });
+        this.refresh();
+        wx.showToast({ title: '仍未同步，请稍后重试', icon: 'none' });
+      });
+  },
+
+  // ---------- 批量模式 ----------
+  enterBatch() {
+    this.setData({
+      batchMode: true,
+      selectedIds: [],
+      selectedMap: {},
+      selectedCount: 0,
+      allSelected: false,
+      moveSheetVisible: false
+    });
+  },
+
+  exitBatch() {
+    this.setData(
+      {
+        batchMode: false,
+        selectedIds: [],
+        selectedMap: {},
+        selectedCount: 0,
+        allSelected: false,
+        moveSheetVisible: false,
+        moveTargets: []
+      },
+      () => this.applyFilter(true)
+    );
+  },
+
+  // 全选基于当前筛选结果全量（含未加载页），上限 200
+  toggleSelectAll() {
+    const all = this.filteredAll || [];
+    if (this.data.allSelected) {
+      this.setData({ selectedIds: [], selectedMap: {}, selectedCount: 0, allSelected: false });
+      return;
+    }
+    const capped = all.slice(0, BATCH_MAX);
+    const map = {};
+    capped.forEach((item) => {
+      map[item.id] = true;
+    });
+    this.setData({
+      selectedIds: capped.map((item) => item.id),
+      selectedMap: map,
+      selectedCount: capped.length,
+      allSelected: capped.length > 0 && capped.length === Math.min(all.length, BATCH_MAX)
+    });
+    if (all.length > BATCH_MAX) {
+      wx.showToast({ title: '单次最多选择 200 件', icon: 'none' });
+    }
+  },
+
+  toggleSelect(id) {
+    const ids = this.data.selectedIds.slice();
+    const index = ids.indexOf(id);
+    if (index >= 0) {
+      ids.splice(index, 1);
+    } else {
+      if (ids.length >= BATCH_MAX) {
+        wx.showToast({ title: '单次最多选择 200 件', icon: 'none' });
+        return;
+      }
+      ids.push(id);
+    }
+    const map = {};
+    ids.forEach((current) => {
+      map[current] = true;
+    });
+    const all = this.filteredAll || [];
+    this.setData({
+      selectedIds: ids,
+      selectedMap: map,
+      selectedCount: ids.length,
+      allSelected: ids.length > 0 && ids.length === Math.min(all.length, BATCH_MAX)
+    });
+  },
+
+  openMoveSheet() {
+    const ids = this.data.selectedIds;
+    if (!ids.length) return;
+    const selectedItems = (this.data.items || []).filter((item) => ids.indexOf(item.id) >= 0);
+    const moveTargets = (this.data.wardrobes || []).map((cabinet) => ({
+      id: cabinet.id,
+      name: cabinet.name,
+      count: cabinet.count || 0,
+      // 所选单品全部已在该衣橱时禁用
+      disabled: selectedItems.every((item) => item.wardrobeId === cabinet.id)
+    }));
+    this.setData({ moveSheetVisible: true, moveTargets });
+  },
+
+  closeMoveSheet() {
+    this.setData({ moveSheetVisible: false });
+  },
+
+  noop() {},
+
+  handleMoveTo(event) {
+    const { id, disabled } = event.currentTarget.dataset;
+    if (disabled) {
+      wx.showToast({ title: '所选单品已在该衣橱', icon: 'none' });
+      return;
+    }
+    const ids = this.data.selectedIds;
+    if (!ids.length) return;
+    const moved = store.batchMove(ids, id);
+    this.exitBatch();
+    this.refresh();
+    wx.showToast({ title: `已移动 ${moved} 件`, icon: 'none' });
+  },
+
+  handleBatchRemove() {
+    const ids = this.data.selectedIds;
+    if (!ids.length) return;
+    const that = this;
+    wx.showModal({
+      title: '批量删除',
+      content: `将删除 ${ids.length} 件单品，删除后不可恢复`,
+      confirmText: '删除',
+      confirmColor: '#f53f3f',
+      success(res) {
+        if (!res.confirm) return;
+        const removed = store.batchRemove(ids);
+        that.exitBatch();
+        that.refresh();
+        wx.showToast({ title: `已删除 ${removed} 件`, icon: 'none' });
+      }
+    });
   }
 });

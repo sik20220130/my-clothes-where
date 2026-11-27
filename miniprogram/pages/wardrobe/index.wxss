@@ -26,6 +26,33 @@
   color: #9c95b0;
 }
 
+.headerActions {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  margin-left: 16rpx;
+}
+
+.batchEntry {
+  padding: 8rpx 16rpx;
+  font-size: 24rpx;
+  color: #7b5bd6;
+  white-space: nowrap;
+}
+.batchEntry:active {
+  opacity: 0.85;
+}
+
+.batchAction {
+  margin-left: 24rpx;
+  font-size: 24rpx;
+  color: #7b5bd6;
+  white-space: nowrap;
+}
+.batchAction:active {
+  opacity: 0.85;
+}
+
 .manage {
   flex-shrink: 0;
   display: flex;
@@ -57,21 +84,45 @@
 
 .cabinetCard {
   display: inline-block;
-  width: 260rpx;
+  width: 208rpx;
   vertical-align: top;
   white-space: normal;
   position: relative;
-  height: 152rpx;
+  height: 278rpx;
   margin-right: 16rpx;
   border-radius: 16rpx;
   overflow: hidden;
   background: #f3eefb;
-  border: 3rpx solid transparent;
   box-sizing: border-box;
+  opacity: 0.82;
+  transition: box-shadow 0.2s ease, opacity 0.2s ease;
 }
 
 .cabinetCardActive {
-  border-color: #7b5bd6;
+  opacity: 1;
+  box-shadow: inset 0 0 0 4rpx #7b5bd6, inset 0 0 28rpx rgba(123, 91, 214, 0.45);
+}
+
+/* 「全部衣橱」为紫色底，选中时改用白色描边区分 */
+.allCard.cabinetCardActive {
+  box-shadow: inset 0 0 0 4rpx #ffffff, inset 0 0 28rpx rgba(255, 255, 255, 0.35);
+}
+
+.cabinetCheck {
+  position: absolute;
+  right: 12rpx;
+  top: 12rpx;
+  z-index: 2;
+  width: 40rpx;
+  height: 40rpx;
+  border-radius: 999rpx;
+  background: #ffffff;
+  color: #7b5bd6;
+  font-size: 26rpx;
+  font-weight: 700;
+  line-height: 40rpx;
+  text-align: center;
+  box-shadow: 0 2rpx 8rpx rgba(43, 36, 64, 0.18);
 }
 
 .cabinetCover {
@@ -116,7 +167,7 @@
 }
 
 .allCard {
-  background: linear-gradient(135deg, #7b5bd6 0%, #a189ec 100%);
+  background: #7b5bd6;
 }
 
 .allContent {
@@ -293,4 +344,154 @@
 .sampleBtnText {
   font-size: 24rpx;
   color: #7b5bd6;
+}
+
+.loadEnd {
+  margin: 8rpx 0 24rpx;
+  text-align: center;
+  font-size: 22rpx;
+  color: #b3adc4;
+}
+
+.pageBatch {
+  padding-bottom: 260rpx;
+}
+
+.batchBar {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 20;
+  display: flex;
+  padding: 24rpx 32rpx calc(24rpx + env(safe-area-inset-bottom));
+  background: #ffffff;
+  box-shadow: 0 -4rpx 20rpx rgba(43, 36, 64, 0.08);
+}
+
+.batchBtn {
+  flex: 1;
+  height: 88rpx;
+  border-radius: 48rpx;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: linear-gradient(135deg, #7b5bd6 0%, #a189ec 100%);
+}
+.batchBtn + .batchBtn {
+  margin-left: 24rpx;
+}
+.batchBtn:active {
+  opacity: 0.9;
+}
+
+.batchBtnDanger {
+  background: #fdecef;
+}
+
+.batchBtnDanger .batchBtnText {
+  color: #e8446a;
+}
+
+.batchBtnText {
+  font-size: 28rpx;
+  font-weight: 600;
+  color: #ffffff;
+}
+
+.batchBtnDisabled {
+  opacity: 0.45;
+}
+
+.sheetMask {
+  position: fixed;
+  left: 0;
+  right: 0;
+  top: 0;
+  bottom: 0;
+  z-index: 30;
+  background: rgba(28, 22, 46, 0.45);
+  display: flex;
+  align-items: flex-end;
+}
+
+.sheetPanel {
+  width: 100%;
+  max-height: 70vh;
+  padding: 32rpx 32rpx calc(32rpx + env(safe-area-inset-bottom));
+  border-radius: 28rpx 28rpx 0 0;
+  background: #ffffff;
+  box-sizing: border-box;
+}
+
+.sheetHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 16rpx;
+}
+
+.sheetTitle {
+  font-size: 30rpx;
+  font-weight: 700;
+  color: #2b2440;
+}
+
+.sheetClose {
+  font-size: 24rpx;
+  color: #9c95b0;
+}
+
+.sheetList {
+  max-height: 56vh;
+}
+
+.sheetItem {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 26rpx 24rpx;
+  margin-bottom: 12rpx;
+  border-radius: 16rpx;
+  background: #f7f4fc;
+}
+.sheetItem:active {
+  opacity: 0.85;
+}
+
+.sheetItemDisabled {
+  opacity: 0.45;
+}
+
+.sheetItemName {
+  font-size: 28rpx;
+  color: #2b2440;
+  font-weight: 500;
+}
+
+.sheetItemCount {
+  font-size: 24rpx;
+  color: #9c95b0;
+}
+
+.syncBanner {
+  display: flex;
+  align-items: center;
+  margin-top: 16rpx;
+  padding: 16rpx 24rpx;
+  border-radius: 16rpx;
+  background: #fff4e5;
+}
+
+.syncBannerIcon {
+  width: 28rpx;
+  height: 28rpx;
+  flex-shrink: 0;
+  color: #e08a2e;
+}
+
+.syncBannerText {
+  margin-left: 12rpx;
+  font-size: 24rpx;
+  color: #a35d14;
 }

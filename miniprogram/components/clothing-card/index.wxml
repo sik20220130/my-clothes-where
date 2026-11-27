@@ -1,11 +1,17 @@
-<view class="card" bindtap="handleTap">
+<view class="card {{selected ? 'cardSelected' : ''}}" bindtap="handleTap">
   <view class="image-wrap">
-    <image class="image" src="{{item.image}}" mode="aspectFill" binderror="handleImageError" />
+    <image class="image" wx:if="{{item.image}}" src="{{item.image}}" mode="aspectFill" binderror="handleImageError" />
+    <view class="imagePlaceholder" wx:else>
+      <view class="imagePlaceholderIcon mw-icon mw-icon-{{categoryIcon}}"></view>
+    </view>
     <view class="badge">
       <text class="badge-text">{{categoryLabel}}</text>
     </view>
-    <view class="fav-btn" catchtap="handleFavorite">
+    <view class="fav-btn" wx:if="{{!batchMode}}" catchtap="handleFavorite">
       <view class="fav-icon mw-icon {{item.favorite ? 'mw-icon-heart-fill' : 'mw-icon-heart'}}"></view>
+    </view>
+    <view class="checkMark {{selected ? 'checkMarkOn' : ''}}" wx:if="{{batchMode}}">
+      <view class="checkIcon mw-icon mw-icon-check" wx:if="{{selected}}"></view>
     </view>
     <view class="syncBadge" wx:if="{{item.syncState === 'pending'}}">
       <text class="syncBadgeText">未同步</text>
@@ -13,8 +19,8 @@
   </view>
   <view class="info">
     <text class="name">{{item.name}}</text>
-    <view class="meta-row">
-      <view class="color-dot" style="background-color: {{item.colorHex}}"></view>
+    <view class="meta-row" wx:if="{{item.color}}">
+      <view class="color-dot" style="background: {{item.colorHex}}"></view>
       <text class="color-name">{{item.color}}</text>
     </view>
   </view>

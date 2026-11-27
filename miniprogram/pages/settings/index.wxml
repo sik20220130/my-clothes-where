@@ -1,6 +1,6 @@
 <view class="page">
   <view class="header">
-    <text class="subtitle">我的衣服在哪 · v1.0.0</text>
+    <text class="subtitle">我的衣服在哪 · v1.1.0</text>
   </view>
 
   <view class="statsCard">
@@ -11,11 +11,71 @@
   </view>
 
   <view class="group">
+    <view class="row {{isAdmin ? '' : 'rowLast'}}" bindtap="handleCopyId">
+      <view class="rowIconWrap"><view class="rowIcon mw-icon mw-icon-people"></view></view>
+      <view class="rowText">
+        <text class="rowTitle">我的 ID</text>
+        <text class="rowDesc" user-select="{{userIdState === 'ready'}}">{{userIdState === 'ready' ? userId : (userIdState === 'error' ? '加载失败，点击重试' : '获取中…')}}</text>
+      </view>
+      <text class="rowArrow" wx:if="{{userIdState === 'ready'}}">复制</text>
+    </view>
+    <view class="row" wx:if="{{isAdmin}}" bindtap="handleWhitelist">
+      <view class="rowIconWrap"><view class="rowIcon mw-icon mw-icon-check"></view></view>
+      <view class="rowText">
+        <text class="rowTitle">白名单管理</text>
+        <text class="rowDesc">按用户 ID 添加或移除白名单</text>
+      </view>
+      <text class="rowArrow">›</text>
+    </view>
+    <view class="row rowLast" wx:if="{{isAdmin}}" bindtap="handleFeedbackAdmin">
+      <view class="rowIconWrap"><view class="rowIcon mw-icon mw-icon-info"></view></view>
+      <view class="rowText">
+        <text class="rowTitle">意见反馈管理</text>
+        <text class="rowDesc">查看用户提交的问题与建议</text>
+      </view>
+      <text class="rowArrow">›</text>
+    </view>
+  </view>
+
+  <view class="group" wx:if="{{whitelisted}}">
+    <view class="row {{canRetry || pendingFiles > 0 ? '' : 'rowLast'}}">
+      <view class="rowIconWrap"><view class="rowIcon mw-icon mw-icon-refresh"></view></view>
+      <view class="rowText">
+        <text class="rowTitle">数据状态</text>
+        <text class="rowDesc syncDesc {{syncState === 'failed' ? 'syncDescDanger' : ''}}">{{syncText}}</text>
+      </view>
+    </view>
+    <view class="row" wx:if="{{pendingFiles > 0}}">
+      <view class="rowIconWrap"><view class="rowIcon mw-icon mw-icon-image"></view></view>
+      <view class="rowText">
+        <text class="rowTitle">待清理图片 {{pendingFiles}} 张</text>
+        <text class="rowDesc">不影响使用，稍后会自动清理</text>
+      </view>
+    </view>
+    <view class="row rowLast" wx:if="{{canRetry}}" bindtap="handleRetry">
+      <view class="rowIconWrap"><view class="rowIcon mw-icon mw-icon-refresh"></view></view>
+      <view class="rowText">
+        <text class="rowTitle">立即重试</text>
+        <text class="rowDesc">{{retrying ? '正在同步，请稍候' : '重新尝试同步未上传的内容'}}</text>
+      </view>
+      <text class="rowArrow">›</text>
+    </view>
+  </view>
+
+  <view class="group">
     <view class="row" bindtap="handlePrivacy">
       <view class="rowIconWrap"><view class="rowIcon mw-icon mw-icon-info"></view></view>
       <view class="rowText">
         <text class="rowTitle">隐私保护指引</text>
         <text class="rowDesc">查看相册、摄像头等信息的授权说明</text>
+      </view>
+      <text class="rowArrow">›</text>
+    </view>
+    <view class="row" bindtap="handlePrivacyAuthorize">
+      <view class="rowIconWrap"><view class="rowIcon mw-icon mw-icon-info"></view></view>
+      <view class="rowText">
+        <text class="rowTitle">隐私授权</text>
+        <text class="rowDesc">{{privacyDesc}}</text>
       </view>
       <text class="rowArrow">›</text>
     </view>
@@ -55,4 +115,10 @@
       <text class="rowArrow">›</text>
     </view>
   </view>
+
+  <privacy-popup
+    show="{{showPrivacy}}"
+    bind:agree="handlePrivacyAgree"
+    bind:disagree="handlePrivacyDisagree"
+  />
 </view>

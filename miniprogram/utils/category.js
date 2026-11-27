@@ -2,23 +2,39 @@
 const CATEGORY_LIST = [
   { key: 'all', label: '全部' },
   { key: 'top', label: '上衣' },
-  { key: 'bottom', label: '裤装' },
+  { key: 'bottom', label: '下装' },
   { key: 'dress', label: '裙装' },
   { key: 'outer', label: '外套' },
   { key: 'shoes', label: '鞋履' },
-  { key: 'bag', label: '包袋' },
+  { key: 'bag', label: '包包' },
   { key: 'accessory', label: '配饰' }
 ];
 
 const CATEGORY_META = {
   top: { label: '上衣', icon: 'top' },
-  bottom: { label: '裤装', icon: 'bottom' },
+  bottom: { label: '下装', icon: 'bottom' },
   dress: { label: '裙装', icon: 'dress' },
   outer: { label: '外套', icon: 'outer' },
   shoes: { label: '鞋履', icon: 'shoes' },
-  bag: { label: '包袋', icon: 'bag' },
+  bag: { label: '包包', icon: 'bag' },
   accessory: { label: '配饰', icon: 'accessory' }
 };
+
+// 搭配槽位（R44）：上衣含裙装、包包独立成槽、配饰最多 3 件
+const SLOT_LIST = [
+  { key: 'top', label: '上衣', icon: 'top', categories: ['top', 'dress'] },
+  { key: 'bottom', label: '下装', icon: 'bottom', categories: ['bottom'] },
+  { key: 'outer', label: '外套', icon: 'outer', categories: ['outer'] },
+  { key: 'bag', label: '包包', icon: 'bag', categories: ['bag'] },
+  { key: 'shoes', label: '鞋履', icon: 'shoes', categories: ['shoes'] },
+  { key: 'accessory', label: '配饰', icon: 'accessory', categories: ['accessory'], multiple: true, max: 3 }
+];
+
+// 由单品分类推导所属搭配槽位，历史搭配按分类实时归位
+function getSlotKeyForCategory(category) {
+  const slot = SLOT_LIST.find((current) => current.categories.indexOf(category) >= 0);
+  return slot ? slot.key : '';
+}
 
 const SCENE_META = {
   work: { label: '通勤' },
@@ -39,18 +55,36 @@ const SCENE_LIST = [
 
 const SEASON_LIST = ['春', '夏', '秋', '冬'];
 
+// 17 色定稿色板（R45）：「花色」使用四色斜向渐变，其余为纯色
 const COLOR_OPTIONS = [
-  { name: '奶油白', hex: '#f5f1e8' },
-  { name: '魔法黑', hex: '#2b2440' },
-  { name: '雾霾蓝', hex: '#8fa9c9' },
-  { name: '樱花粉', hex: '#f4a7b9' },
-  { name: '燕麦色', hex: '#d9c8a9' },
-  { name: '牛油果绿', hex: '#9db68c' }
+  { name: '白', hex: '#ffffff' },
+  { name: '米白', hex: '#f2e8d8' },
+  { name: '浅灰', hex: '#c9c9ce' },
+  { name: '深灰', hex: '#6c6c72' },
+  { name: '黑', hex: '#1e1e22' },
+  { name: '驼色', hex: '#c9a57c' },
+  { name: '咖色', hex: '#7a5230' },
+  { name: '牛仔蓝', hex: '#5b7fa6' },
+  { name: '藏青', hex: '#2c3b5a' },
+  { name: '红', hex: '#c23b33' },
+  { name: '酒红', hex: '#7c2437' },
+  { name: '粉', hex: '#efa6ba' },
+  { name: '橙', hex: '#de8b45' },
+  { name: '黄', hex: '#e6c45a' },
+  { name: '绿', hex: '#4f7d5c' },
+  { name: '紫', hex: '#8a6fb0' },
+  {
+    name: '花色',
+    hex: 'linear-gradient(135deg, #c23b33 0%, #5b7fa6 33%, #e6c45a 66%, #4f7d5c 100%)',
+    gradient: true
+  }
 ];
 
 module.exports = {
   CATEGORY_LIST,
   CATEGORY_META,
+  SLOT_LIST,
+  getSlotKeyForCategory,
   SCENE_META,
   SCENE_LIST,
   SEASON_LIST,

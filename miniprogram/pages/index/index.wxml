@@ -8,7 +8,7 @@
           <text class="subText">{{todayText}} · 今天也要好好打扮</text>
         </view>
         <view class="avatarWrap" bindtap="goMine">
-          <image class="avatar" src="{{avatar}}" mode="aspectFill" />
+          <image class="avatar" src="{{avatar}}" mode="aspectFill" binderror="handleAvatarError" />
         </view>
       </view>
     </view>
@@ -58,7 +58,7 @@
         wx:elif="{{isEmpty}}"
         illustration="home-empty"
         title="欢迎来到你的数字衣橱"
-        description="先添加几件衣服，再把它们组合成搭配，首页会显示你的搭配。"
+        description="先添加几件衣服，再把它们组合成搭配，喜欢的搭配会显示在这里。"
         action-text="开始添加"
         bind:action="goAdd"
       />
@@ -66,8 +66,8 @@
       <empty-state
         wx:elif="{{lookCards.length === 0}}"
         illustration="outfit-empty"
-        title="还没有搭配"
-        description="{{totalCount < 2 ? '先收纳至少 2 件单品，再把它们组合成一套搭配。' : '挑几件常穿的单品，组合成你的第一套搭配。'}}"
+        title="还没有喜欢的搭配"
+        description="点卡片右上角的爱心，就能把喜欢的搭配放到这里。"
         action-text="去搭配"
         bind:action="goOutfitTab"
       />

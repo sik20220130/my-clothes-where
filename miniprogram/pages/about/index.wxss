@@ -1,0 +1,108 @@
+.page {
+  min-height: 100vh;
+  padding: 64rpx 32rpx 48rpx;
+  background: #f7f4fc;
+  box-sizing: border-box;
+}
+
+.brand {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+.logo {
+  width: 120rpx;
+  height: 120rpx;
+  color: #7b5bd6;
+}
+
+.appName {
+  margin-top: 24rpx;
+  font-size: 36rpx;
+  font-weight: 700;
+  color: #2b2440;
+}
+
+.version {
+  margin-top: 8rpx;
+  font-size: 24rpx;
+  color: #9c95b0;
+}
+
+.card {
+  margin-top: 40rpx;
+  padding: 32rpx;
+  border-radius: 20rpx;
+  background: #ffffff;
+  box-shadow: 0 2rpx 12rpx rgba(0, 0, 0, 0.06);
+}
+
+.desc {
+  font-size: 26rpx;
+  line-height: 1.8;
+  color: #6b6480;
+}
+
+.group {
+  margin-top: 32rpx;
+  border-radius: 20rpx;
+  overflow: hidden;
+  background: #ffffff;
+  box-shadow: 0 2rpx 12rpx rgba(0, 0, 0, 0.06);
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  padding: 28rpx;
+}
+
+.rowIconWrap {
+  width: 64rpx;
+  height: 64rpx;
+  border-radius: 18rpx;
+  background: #f3eefb;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.rowIcon {
+  width: 36rpx;
+  height: 36rpx;
+  color: #7b5bd6;
+}
+
+.rowText {
+  flex: 1;
+  min-width: 0;
+  margin-left: 20rpx;
+}
+
+.rowTitle {
+  display: block;
+  font-size: 28rpx;
+  color: #2b2440;
+}
+
+.rowDesc {
+  display: block;
+  margin-top: 6rpx;
+  font-size: 22rpx;
+  color: #9c95b0;
+}
+
+.rowArrow {
+  margin-left: 16rpx;
+  font-size: 30rpx;
+  color: #c9c3d8;
+}
+
+.footer {
+  display: block;
+  margin-top: 64rpx;
+  text-align: center;
+  font-size: 22rpx;
+  color: #b3adc2;
+}

@@ -18,13 +18,29 @@ const UPLOAD_CONCURRENCY = 5;
 // 上传台账：fileID → 上传时间，用于核对引用并回收孤儿云文件
 const UPLOAD_LEDGER_KEY = 'magic_wardrobe_uploads_v1';
 const ORPHAN_GRACE_MS = 10 * 60 * 1000;
+// 同步重试元数据：只存本机，不上传云端
+const SYNC_META_KEY = 'wardrobe_sync_meta';
+const RETRY_DELAYS = [2000, 10000, 30000];
+const MAX_SYNC_RETRY = 3;
+const PUSH_TIMEOUT = 15000;
+// 云文件清理队列
+const PENDING_FILES_KEY = 'wardrobe_pending_files';
+const MAX_PENDING_FILES = 500;
+const CLEANUP_BATCH = 50;
+const MAX_FILE_FAILS = 3;
+// 单次批量操作上限
+const BATCH_MAX = 200;
+const FAMILY_FUNCTION = 'family';
 
 let cache = null;
 let database = null;
 let docId = '';
 let cloudState = 'idle'; // idle | ready | disabled
 let initPromise = null;
+// 初始化执行中：此阶段云能力已就绪，家庭云函数不能再等待 initPromise，否则会递归
+let initializing = false;
 let writeChain = Promise.resolve();
+let retryTimer = null;
 
 // 图片上传队列（并发上限 5）
 let uploadActive = 0;
@@ -47,6 +63,13 @@ function createDefaultState() {
     demoLoaded: false,
     // 删除墓碑：id → 删除时间戳，防止云端旧数据在合并时把已删除记录复活
     deleted: { items: {}, wardrobes: {}, looks: {}, members: {} },
+    // 家庭模式：未加入家庭时全部为空串
+    familyId: '',
+    familyRole: '',
+    familyName: '',
+    // 等级成长：累计新增单品数，null 表示尚未初始化
+    totalAddedCount: null,
+    levelNotified: 0,
     onboardingDone: false,
     updatedAt: 0
   };
@@ -57,9 +80,14 @@ function normalizeProfile(raw) {
   const source = raw && typeof raw === 'object' ? raw : {};
   const nickname = typeof source.nickname === 'string' ? source.nickname.trim() : '';
   const avatar = typeof source.avatar === 'string' ? source.avatar : '';
+  const resolvedAvatar = avatar || DEFAULT_AVATAR;
+  // 头像仍指向本机临时文件时视为未同步（内置头像不算）
+  const avatarPending =
+    resolvedAvatar.indexOf('/assets/') !== 0 && isLocalImagePath(resolvedAvatar);
   return {
     nickname: nickname ? nickname.slice(0, NICKNAME_MAX) : DEFAULT_NICKNAME,
-    avatar: avatar || DEFAULT_AVATAR,
+    avatar: resolvedAvatar,
+    syncState: source.syncState === 'pending' || avatarPending ? 'pending' : 'synced',
     updatedAt: Number(source.updatedAt) || 0
   };
 }
@@ -69,13 +97,52 @@ function normalizeItem(raw) {
   // 旧数据没有 updatedAt 时，用入库时间兜底
   item.updatedAt = Number(item.updatedAt) || Date.parse(item.addedAt) || 0;
   item.syncState = item.syncState === 'pending' ? 'pending' : 'synced';
+  item.deletedAt = Number(item.deletedAt) || 0;
   return item;
 }
 
 function normalizeRecord(raw) {
   const record = Object.assign({}, raw);
   record.updatedAt = Number(record.updatedAt) || 0;
+  record.deletedAt = Number(record.deletedAt) || 0;
   return record;
+}
+
+// 衣橱额外契约：共享开关默认关闭，仅管理员可切换
+function normalizeWardrobe(raw) {
+  const cabinet = normalizeRecord(raw);
+  cabinet.isShared = cabinet.isShared === true;
+  // 封面规格版本：缺失或异常视为 1（旧的 15:8 横图），完成 3:4 重裁后写 2
+  cabinet.coverVersion = Number(cabinet.coverVersion) === 2 ? 2 : 1;
+  cabinet.syncState =
+    cabinet.syncState === 'pending' || isLocalImagePath(cabinet.cover) ? 'pending' : 'synced';
+  return cabinet;
+}
+
+// 取需要重裁为 3:4 的历史衣橱：有远端封面且版本低于 2
+function getWardrobesNeedingCoverResize() {
+  const state = getData();
+  const wardrobes = (state && state.wardrobes) || [];
+  return wardrobes.filter(
+    (cabinet) =>
+      cabinet.cover &&
+      cabinet.coverVersion !== 2 &&
+      !isLocalImagePath(cabinet.cover) &&
+      cabinet.cover.indexOf('cloud://') === 0
+  );
+}
+
+// 写回重裁后的封面：写前校验封面未被用户更换，避免覆盖新图
+function applyWardrobeCoverResize(id, originCover, nextCover) {
+  const state = getData();
+  if (!state) return false;
+  const cabinet = state.wardrobes.find((current) => current.id === id);
+  if (!cabinet || cabinet.cover !== originCover) return false;
+  cabinet.cover = nextCover;
+  cabinet.coverVersion = 2;
+  cabinet.updatedAt = Date.now();
+  persist();
+  return true;
 }
 
 // 搭配额外契约：favorite 非 true 一律 false，cover 非字符串按空串
@@ -105,13 +172,20 @@ function normalizeState(raw) {
   const source = raw || {};
   return {
     items: Array.isArray(source.items) ? source.items.map(normalizeItem) : [],
-    wardrobes: Array.isArray(source.wardrobes) ? source.wardrobes.map(normalizeRecord) : [],
+    wardrobes: Array.isArray(source.wardrobes) ? source.wardrobes.map(normalizeWardrobe) : [],
     looks: Array.isArray(source.looks) ? source.looks.map(normalizeLook) : [],
     lookFavorites: Array.isArray(source.lookFavorites) ? source.lookFavorites : [],
     members: Array.isArray(source.members) ? source.members.map(normalizeRecord) : [],
     profile: normalizeProfile(source.profile),
     demoLoaded: source.demoLoaded === true,
     deleted: normalizeDeleted(source.deleted),
+    familyId: typeof source.familyId === 'string' ? source.familyId : '',
+    familyRole:
+      source.familyRole === 'owner' || source.familyRole === 'member' ? source.familyRole : '',
+    familyName: typeof source.familyName === 'string' ? source.familyName : '',
+    // null 表示尚未初始化，不能直接回落 0，否则老用户无法按当前单品数补齐
+    totalAddedCount: typeof source.totalAddedCount === 'number' ? source.totalAddedCount : null,
+    levelNotified: Number(source.levelNotified) || 0,
     onboardingDone: source.onboardingDone === true,
     updatedAt: Number(source.updatedAt) || 0
   };
@@ -140,6 +214,11 @@ function saveLocal() {
       profile: cache.profile,
       demoLoaded: cache.demoLoaded === true,
       deleted: cache.deleted,
+      familyId: cache.familyId,
+      familyRole: cache.familyRole,
+      familyName: cache.familyName,
+      totalAddedCount: cache.totalAddedCount,
+      levelNotified: cache.levelNotified,
       onboardingDone: cache.onboardingDone === true,
       updatedAt: cache.updatedAt
     });
@@ -151,6 +230,11 @@ function saveLocal() {
 function getData() {
   if (!cache) {
     cache = loadLocal() || createDefaultState();
+    saveLocal();
+  }
+  // 老用户首次升级：按当前单品数（剔除内置示例）初始化一次累计数
+  if (cache.totalAddedCount === null || cache.totalAddedCount === undefined) {
+    cache.totalAddedCount = (cache.items || []).filter((item) => !isSampleItemId(item.id)).length;
     saveLocal();
   }
   return cache;
@@ -209,15 +293,12 @@ function recordUpload(fileID) {
   saveUploadLedger(ledger);
 }
 
-// 把整份数据写入云数据库；docId 为空时新建记录
-function pushCloud() {
-  if (cloudState !== 'ready' || !database || !cache) {
-    return Promise.resolve(false);
-  }
+// 整份待推送数据：新增字段即使为空也写入，保证新旧版本都能读到
+function buildPayload() {
   if (!cache.updatedAt) {
     cache.updatedAt = Date.now();
   }
-  const payload = {
+  return {
     items: cache.items,
     wardrobes: cache.wardrobes,
     looks: cache.looks,
@@ -226,9 +307,62 @@ function pushCloud() {
     profile: cache.profile,
     demoLoaded: cache.demoLoaded === true,
     deleted: cache.deleted,
+    familyId: cache.familyId,
+    familyRole: cache.familyRole,
+    familyName: cache.familyName,
+    totalAddedCount: cache.totalAddedCount,
+    levelNotified: cache.levelNotified,
     onboardingDone: cache.onboardingDone === true,
     updatedAt: cache.updatedAt
   };
+}
+
+// 家庭模式统一入口：客户端不直连 wardrobe_data / families，鉴权在云函数内完成
+function callFamily(action, data) {
+  if (!wx.cloud) {
+    return Promise.reject(new Error('云能力不可用'));
+  }
+  // 初始化内部调用时云已就绪，直接请求，避免等待尚未完成的 initPromise
+  const ready = initializing ? Promise.resolve(true) : initPromise || init();
+  return ready.then(() =>
+    wx.cloud
+      .callFunction({
+        name: FAMILY_FUNCTION,
+        data: Object.assign({ action }, data || {})
+      })
+      .then((res) => {
+        const result = (res && res.result) || {};
+        if (result.code !== 0) {
+          const error = new Error(result.message || '操作失败，请稍后重试');
+          error.code = result.code;
+          throw error;
+        }
+        return result.data;
+      })
+  );
+}
+
+function pushToFamily() {
+  return callFamily('pushData', { state: buildPayload() })
+    .then(() => true)
+    .catch((error) => {
+      console.error('[Wardrobe] 家庭数据同步失败:', error);
+      return false;
+    });
+}
+
+// 把整份数据写入云数据库；docId 为空时新建记录
+function pushCloud() {
+  if (!cache) {
+    return Promise.resolve(false);
+  }
+  if (cache.familyId) {
+    return pushToFamily();
+  }
+  if (cloudState !== 'ready' || !database) {
+    return Promise.resolve(false);
+  }
+  const payload = buildPayload();
   if (docId) {
     return database
       .collection(COLLECTION)
@@ -253,39 +387,142 @@ function pushCloud() {
     });
 }
 
-// 云端同步成功：已上传图片的单品置为已同步，仍依赖本地图片的保持待同步
+// 云端同步成功：图片已上传的置为已同步，仍依赖本地图片的保持待同步
 function markAllSynced() {
   let changed = false;
-  (cache.items || []).forEach((item) => {
-    if (isLocalImagePath(item.image)) {
-      if (item.syncState !== 'pending') {
-        item.syncState = 'pending';
-        changed = true;
-      }
-      return;
-    }
-    if (item.syncState !== 'synced') {
-      item.syncState = 'synced';
+  const applyState = (record, path) => {
+    const next = path && isLocalImagePath(path) ? 'pending' : 'synced';
+    if (record.syncState !== next) {
+      record.syncState = next;
       changed = true;
     }
-  });
+  };
+  (cache.items || []).forEach((item) => applyState(item, item.image));
+  (cache.looks || []).forEach((look) => applyState(look, look.cover));
+  (cache.wardrobes || []).forEach((cabinet) => applyState(cabinet, cabinet.cover));
+  if (cache.profile) {
+    const avatar = cache.profile.avatar || '';
+    const isBuiltin = avatar.indexOf('/assets/') === 0;
+    applyState(cache.profile, isBuiltin ? '' : avatar);
+  }
   if (changed) {
     saveLocal();
   }
 }
 
-// 云端同步失败：仍依赖本地图片的单品标记为待同步
+// 云端同步失败：仍依赖本地图片的记录标记为待同步
 function markLocalImagesPending() {
   let changed = false;
-  (cache.items || []).forEach((item) => {
-    if (isLocalImagePath(item.image) && item.syncState !== 'pending') {
-      item.syncState = 'pending';
+  const applyPending = (record, path) => {
+    if (path && isLocalImagePath(path) && record.syncState !== 'pending') {
+      record.syncState = 'pending';
       changed = true;
     }
-  });
+  };
+  (cache.items || []).forEach((item) => applyPending(item, item.image));
+  (cache.looks || []).forEach((look) => applyPending(look, look.cover));
+  (cache.wardrobes || []).forEach((cabinet) => applyPending(cabinet, cabinet.cover));
+  if (cache.profile) {
+    const avatar = cache.profile.avatar || '';
+    if (avatar.indexOf('/assets/') !== 0) {
+      applyPending(cache.profile, avatar);
+    }
+  }
   if (changed) {
     saveLocal();
   }
+}
+
+// ---------- 同步状态与失败重试 ----------
+function loadSyncMeta() {
+  try {
+    const raw = wx.getStorageSync(SYNC_META_KEY);
+    if (raw && typeof raw === 'object') {
+      return {
+        pending: raw.pending === true,
+        failCount: Number(raw.failCount) || 0,
+        lastFailedAt: Number(raw.lastFailedAt) || 0
+      };
+    }
+  } catch (error) {
+    console.error('[Wardrobe] 读取同步状态失败:', error);
+  }
+  return { pending: false, failCount: 0, lastFailedAt: 0 };
+}
+
+function saveSyncMeta(meta) {
+  try {
+    if (!meta.pending && !meta.failCount) {
+      wx.removeStorageSync(SYNC_META_KEY);
+      return;
+    }
+    wx.setStorageSync(SYNC_META_KEY, meta);
+  } catch (error) {
+    console.error('[Wardrobe] 保存同步状态失败:', error);
+  }
+}
+
+function clearRetryTimer() {
+  if (retryTimer) {
+    clearTimeout(retryTimer);
+    retryTimer = null;
+  }
+}
+
+function markSyncSuccess() {
+  clearRetryTimer();
+  markAllSynced();
+  saveSyncMeta({ pending: false, failCount: 0, lastFailedAt: 0 });
+}
+
+function markSyncFailure() {
+  markLocalImagesPending();
+  const meta = loadSyncMeta();
+  meta.pending = true;
+  meta.lastFailedAt = Date.now();
+  if (meta.failCount < MAX_SYNC_RETRY) {
+    const delay = RETRY_DELAYS[meta.failCount] || RETRY_DELAYS[RETRY_DELAYS.length - 1];
+    meta.failCount += 1;
+    saveSyncMeta(meta);
+    scheduleRetry(delay);
+    return;
+  }
+  saveSyncMeta(meta);
+}
+
+// 自动重试：2s / 10s / 30s，最多 3 次，达到上限后不再自动重试
+function scheduleRetry(delay) {
+  clearRetryTimer();
+  retryTimer = setTimeout(() => {
+    retryTimer = null;
+    retrySync(false);
+  }, Math.max(0, delay || 0));
+}
+
+// 单次推送超时 15s：超时按失败处理
+function pushWithTimeout() {
+  return new Promise((resolve) => {
+    let settled = false;
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      resolve(false);
+    }, PUSH_TIMEOUT);
+    pushCloud().then(
+      (ok) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        resolve(ok === true);
+      },
+      () => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        resolve(false);
+      }
+    );
+  });
 }
 
 // 本地缓存立即生效，云端按顺序串行同步，避免并发覆盖
@@ -295,21 +532,180 @@ function persist() {
   saveLocal();
   writeChain = writeChain
     .then(() => initPromise || init())
-    .then(() => pushCloud())
+    .then(() => pushWithTimeout())
     .then((ok) => {
       if (ok) {
-        markAllSynced();
+        markSyncSuccess();
       } else {
-        markLocalImagesPending();
+        markSyncFailure();
       }
       return ok;
     })
     .catch((error) => {
       console.error('[Wardrobe] 数据同步异常:', error);
-      markLocalImagesPending();
+      markSyncFailure();
       return false;
     });
   return writeChain;
+}
+
+// 手动重试：忽略重试上限，计数归零重算；自动重试沿用当前计数
+function retrySync(manual) {
+  const meta = loadSyncMeta();
+  if (manual) {
+    meta.failCount = 0;
+    meta.pending = true;
+    meta.lastFailedAt = 0;
+    clearRetryTimer();
+    saveSyncMeta(meta);
+  }
+  migrateLocalImages();
+  runFileCleanup();
+  return persist();
+}
+
+// 网络恢复：存在待推送或失败时自动重试，并顺带清理云文件
+function handleNetworkChange(isConnected) {
+  if (!isConnected) return;
+  const meta = loadSyncMeta();
+  if (meta.pending && meta.failCount < MAX_SYNC_RETRY && !retryTimer) {
+    retrySync(false);
+  }
+  runFileCleanup();
+}
+
+// 冷启动：保留未同步状态，failCount 未达上限时自动再试一次
+function resumeSyncIfNeeded() {
+  const meta = loadSyncMeta();
+  if (!meta.pending || meta.failCount >= MAX_SYNC_RETRY) return;
+  scheduleRetry(0);
+}
+
+function getSyncStatus() {
+  const data = getData();
+  const meta = loadSyncMeta();
+  const pendingItems = (data.items || []).filter((item) => item.syncState === 'pending').length;
+  const pendingLooks = (data.looks || []).filter((look) => look.syncState === 'pending').length;
+  const pendingWardrobes = (data.wardrobes || []).filter(
+    (cabinet) => cabinet.syncState === 'pending'
+  ).length;
+  const pendingProfile = data.profile && data.profile.syncState === 'pending' ? 1 : 0;
+  const pendingTotal = pendingItems + pendingLooks + pendingWardrobes + pendingProfile;
+  const pendingFiles = loadPendingFiles().length;
+  let state = 'synced';
+  let text = '已同步';
+  if (meta.pending && meta.failCount >= MAX_SYNC_RETRY) {
+    state = 'failed';
+    text = '同步失败，请检查网络';
+  } else if (pendingTotal > 0) {
+    state = 'images';
+    text =
+      pendingItems > 0
+        ? `${pendingItems > 99 ? '99+' : pendingItems} 件单品待同步`
+        : '部分内容待同步';
+  } else if (meta.pending) {
+    state = 'data';
+    text = '数据待同步';
+  }
+  return {
+    state,
+    text,
+    pendingItems,
+    pendingFiles,
+    canRetry: state !== 'synced' || pendingFiles > 0
+  };
+}
+
+// ---------- 云文件清理队列 ----------
+function loadPendingFiles() {
+  try {
+    const raw = wx.getStorageSync(PENDING_FILES_KEY);
+    if (Array.isArray(raw)) {
+      return raw.filter((entry) => entry && typeof entry.fileID === 'string');
+    }
+  } catch (error) {
+    console.error('[Wardrobe] 读取待清理图片失败:', error);
+  }
+  return [];
+}
+
+function savePendingFiles(list) {
+  try {
+    if (!list.length) {
+      wx.removeStorageSync(PENDING_FILES_KEY);
+      return;
+    }
+    wx.setStorageSync(PENDING_FILES_KEY, list);
+  } catch (error) {
+    console.error('[Wardrobe] 保存待清理图片失败:', error);
+  }
+}
+
+// 入队前去重；超过上限时丢弃最早一条
+function enqueueFileCleanup(files) {
+  const incoming = (files || []).filter(
+    (fileID) => typeof fileID === 'string' && fileID.indexOf('cloud://') === 0
+  );
+  if (!incoming.length) return;
+  const list = loadPendingFiles();
+  const exists = new Set(list.map((entry) => entry.fileID));
+  incoming.forEach((fileID) => {
+    if (exists.has(fileID)) return;
+    exists.add(fileID);
+    list.push({ fileID, failCount: 0, lastTriedAt: 0 });
+  });
+  while (list.length > MAX_PENDING_FILES) {
+    list.shift();
+    console.error('[Wardrobe] 待清理图片已满，丢弃最早一条');
+  }
+  savePendingFiles(list);
+}
+
+// 每批最多 50 个，先进先出；单文件连续失败 3 次后出队
+function runFileCleanup() {
+  if (cloudState !== 'ready' || !wx.cloud) {
+    return Promise.resolve(0);
+  }
+  const list = loadPendingFiles();
+  if (!list.length) return Promise.resolve(0);
+  const batch = list.slice(0, CLEANUP_BATCH);
+  const rest = list.slice(CLEANUP_BATCH);
+  const now = Date.now();
+  return wx.cloud
+    .deleteFile({ fileList: batch.map((entry) => entry.fileID) })
+    .then((res) => {
+      const failedIds = new Set(
+        ((res && res.fileList) || [])
+          .filter((file) => file && file.status !== 0)
+          .map((file) => file.fileID)
+      );
+      const next = [];
+      batch.forEach((entry) => {
+        if (!failedIds.has(entry.fileID)) return;
+        const failCount = (Number(entry.failCount) || 0) + 1;
+        if (failCount >= MAX_FILE_FAILS) {
+          console.error('[Wardrobe] 云文件清理多次失败，已放弃:', entry.fileID);
+          return;
+        }
+        next.push({ fileID: entry.fileID, failCount, lastTriedAt: now });
+      });
+      savePendingFiles(next.concat(rest));
+      return batch.length;
+    })
+    .catch((error) => {
+      console.error('[Wardrobe] 云文件清理失败:', error);
+      const next = [];
+      batch.forEach((entry) => {
+        const failCount = (Number(entry.failCount) || 0) + 1;
+        if (failCount >= MAX_FILE_FAILS) {
+          console.error('[Wardrobe] 云文件清理多次失败，已放弃:', entry.fileID);
+          return;
+        }
+        next.push({ fileID: entry.fileID, failCount, lastTriedAt: now });
+      });
+      savePendingFiles(next.concat(rest));
+      return 0;
+    });
 }
 
 // 按 id 合并两组数据：同 id 取 updatedAt 较新的一条
@@ -377,6 +773,11 @@ function filterDeleted(list, deleted) {
   return (list || []).filter((item) => item && item.id && !deleted[item.id]);
 }
 
+// 单条墓碑：deletedAt 非 0 一律过滤，避免家庭成员端看到已删记录
+function filterDeletedAt(list) {
+  return (list || []).filter((item) => item && !(Number(item.deletedAt) || 0));
+}
+
 function mergeStates(local, remote) {
   const deleted = mergeDeleted(local.deleted, remote.deleted);
   // 资料跟随 updatedAt 较新的一端，避免旧设备把新头像/昵称覆盖回去
@@ -386,17 +787,30 @@ function mergeStates(local, remote) {
     localProfile.updatedAt > remoteProfile.updatedAt ? localProfile : remoteProfile;
   // 示例标记跟随整份数据较新的一端
   const preferLocal = (local.updatedAt || 0) >= (remote.updatedAt || 0);
+  // 家庭归属：任一端已加入即保留，角色与名称跟随该端
+  const familySource = local.familyId ? local : remote;
+  // 累计数取较大值，删除或回滚不回退；两端都为 null 时保持 null 待初始化
+  const counts = [local.totalAddedCount, remote.totalAddedCount].filter(
+    (value) => typeof value === 'number'
+  );
   const state = {
-    items: filterDeleted(mergeById(local.items, remote.items), deleted.items),
-    wardrobes: filterDeleted(mergeById(local.wardrobes, remote.wardrobes), deleted.wardrobes),
-    looks: filterDeleted(mergeById(local.looks, remote.looks), deleted.looks),
-    members: filterDeleted(mergeById(local.members, remote.members), deleted.members),
+    items: filterDeletedAt(filterDeleted(mergeById(local.items, remote.items), deleted.items)),
+    wardrobes: filterDeletedAt(
+      filterDeleted(mergeById(local.wardrobes, remote.wardrobes), deleted.wardrobes)
+    ),
+    looks: filterDeletedAt(filterDeleted(mergeById(local.looks, remote.looks), deleted.looks)),
+    members: filterDeletedAt(filterDeleted(mergeById(local.members, remote.members), deleted.members)),
     lookFavorites: Array.from(
       new Set((remote.lookFavorites || []).concat(local.lookFavorites || []))
     ),
     profile,
     demoLoaded: preferLocal ? local.demoLoaded === true : remote.demoLoaded === true,
     deleted,
+    familyId: familySource.familyId || '',
+    familyRole: familySource.familyRole || '',
+    familyName: familySource.familyName || '',
+    totalAddedCount: counts.length ? Math.max.apply(null, counts) : null,
+    levelNotified: Math.max(Number(local.levelNotified) || 0, Number(remote.levelNotified) || 0),
     // 任一端已完成引导即视为完成，避免旧设备把状态改回 false
     onboardingDone: local.onboardingDone === true || remote.onboardingDone === true,
     updatedAt: Math.max(local.updatedAt || 0, remote.updatedAt || 0)
@@ -413,6 +827,7 @@ function init() {
     return initPromise;
   }
   cache = loadLocal();
+  initializing = true;
   initPromise = new Promise((resolve) => {
     if (!wx.cloud) {
       cloudState = 'disabled';
@@ -436,6 +851,23 @@ function init() {
       return;
     }
     database = wx.cloud.database();
+    // 家庭模式：不直连集合，改为经云函数拉取家庭数据
+    if (cache && cache.familyId) {
+      cloudState = 'ready';
+      pullFamilyData()
+        .catch((error) => {
+          console.error('[Wardrobe] 家庭数据加载失败，核对成员关系:', error);
+          // 可能已被移出家庭或家庭已解散：核验后立即清空本地共享数据
+          return syncFamilyMembership().then(() => false);
+        })
+        .then((ok) => {
+          resolve(!!ok);
+          migrateLocalImages();
+          runFileCleanup();
+          resumeSyncIfNeeded();
+        });
+      return;
+    }
     database
       .collection(COLLECTION)
       .where({ _openid: '{openid}' })
@@ -471,7 +903,7 @@ function init() {
         cache = merged.state;
         saveLocal();
         if (merged.localContributed) {
-          wx.showToast({ title: '已合并本机与云端数据', icon: 'none' });
+          wx.showToast({ title: '已合并本机与之前保存的数据', icon: 'none' });
         }
         if (merged.dirty) {
           return pushCloud();
@@ -483,6 +915,10 @@ function init() {
         migrateLocalImages();
         // 启动后核对上传台账，回收未被引用的孤儿云文件
         sweepOrphanFiles();
+        // 执行待清理队列，并恢复未完成的同步
+        runFileCleanup();
+        resumeSyncIfNeeded();
+        syncFamilyMembership();
       })
       .catch((error) => {
         console.error('[Wardrobe] 云端数据加载失败，暂用本地缓存:', error);
@@ -493,6 +929,10 @@ function init() {
         }
         resolve(false);
       });
+  });
+  // 初始化结束后恢复常规定义：家庭云函数重新等待初始化完成
+  initPromise.then(() => {
+    initializing = false;
   });
   return initPromise;
 }
@@ -520,9 +960,10 @@ function completeOnboarding() {
 // ---------- 图片：压缩 + 并发上传 ----------
 
 // 云存储体积目标：超过则逐级降低质量，控制存储成本
-const IMAGE_SIZE_TARGET = 300 * 1024;
-const IMAGE_MAX_SIDE = 1600;
-const COMPRESS_QUALITIES = [80, 70, 62, 55];
+// 展示不限清晰度，仅在上传前压缩：体积上限 800KB，长边 2048
+const IMAGE_SIZE_TARGET = 800 * 1024;
+const IMAGE_MAX_SIDE = 2048;
+const COMPRESS_QUALITIES = [90, 84, 78, 72];
 
 function getFileSize(filePath) {
   return new Promise((resolve) => {
@@ -557,7 +998,7 @@ function computeCompressedWidth(width, height, maxSide) {
   return Math.max(1, Math.round((width * maxSide) / longest));
 }
 
-// 上传前压缩：长边 ≤1600；体积超过目标时逐级降质量，直到达标或用尽档位
+// 上传前压缩：长边超过 2048 或体积超过 800KB 才处理，展示与裁切读取不受影响
 function compressImage(filePath) {
   if (!filePath || !wx.compressImage) {
     return Promise.resolve(filePath);
@@ -707,6 +1148,8 @@ function setProfile(nickname, avatar) {
   data.profile = {
     nickname: rawName || prev.nickname,
     avatar: nextAvatar || DEFAULT_AVATAR,
+    syncState:
+      nextAvatar.indexOf('/assets/') !== 0 && isLocalImagePath(nextAvatar) ? 'pending' : 'synced',
     updatedAt: Date.now()
   };
   persist();
@@ -728,14 +1171,22 @@ function touch(record) {
   return record;
 }
 
-// 记录删除墓碑：删除按 id 幂等，重复删除同一 id 只会刷新墓碑时间
+// 记录删除墓碑：删除按 id 幂等，重复删除同一 id 只刷新墓碑时间
 function markDeleted(key, id) {
   if (!id) return;
   const data = getData();
   if (!data.deleted || !data.deleted[key]) {
     data.deleted = normalizeDeleted(data.deleted);
   }
-  data.deleted[key][id] = Date.now();
+  const now = Date.now();
+  data.deleted[key][id] = now;
+  // 记录级删除时间：云端据此在 30 天后物理清理残留记录
+  if (Array.isArray(data[key])) {
+    const index = data[key].findIndex((record) => record && record.id === id);
+    if (index >= 0) {
+      data[key][index] = Object.assign({}, data[key][index], { deletedAt: now });
+    }
+  }
 }
 
 function addItem(item) {
@@ -750,22 +1201,73 @@ function addItem(item) {
         current.id === next.id ? Object.assign({}, current, next) : current
       )
     : [next].concat(data.items);
+  // 累计录入数只统计真正新增的记录，示例单品不计入
+  if (!exists && !isSampleItemId(next.id)) {
+    data.totalAddedCount = (Number(data.totalAddedCount) || 0) + 1;
+  }
   persist();
 }
 
 function updateItem(item) {
   const data = getData();
+  const previous = data.items.find((current) => current.id === item.id);
   data.items = data.items.map((current) =>
     current.id === item.id ? touch(Object.assign({}, current, item)) : current
   );
   persist();
+  // 替换图片：旧云文件入队清理，失败不影响保存结果
+  if (previous && previous.image && previous.image !== item.image) {
+    enqueueFileCleanup([previous.image]);
+    runFileCleanup();
+  }
 }
 
 function removeItem(id) {
   const data = getData();
+  const target = data.items.find((item) => item.id === id);
   markDeleted('items', id);
   data.items = data.items.filter((item) => item.id !== id);
   persist();
+  if (target) {
+    enqueueFileCleanup([target.image]);
+    runFileCleanup();
+  }
+}
+
+// 批量移动：只保存一次；返回实际移动数量
+function batchMove(ids, wardrobeId) {
+  const data = getData();
+  const set = new Set((ids || []).slice(0, BATCH_MAX));
+  if (!set.size) return 0;
+  let moved = 0;
+  data.items = data.items.map((item) => {
+    if (!set.has(item.id) || item.wardrobeId === wardrobeId) return item;
+    moved += 1;
+    return touch(Object.assign({}, item, { wardrobeId }));
+  });
+  if (moved) persist();
+  return moved;
+}
+
+// 批量删除：先删数据再一次保存，云文件统一入队异步清理
+function batchRemove(ids) {
+  const data = getData();
+  const set = new Set((ids || []).slice(0, BATCH_MAX));
+  if (!set.size) return 0;
+  const files = [];
+  const removed = data.items.filter((item) => {
+    if (!set.has(item.id)) return false;
+    if (item.image && item.image.indexOf('cloud://') === 0) files.push(item.image);
+    return true;
+  });
+  removed.forEach((item) => markDeleted('items', item.id));
+  data.items = data.items.filter((item) => !set.has(item.id));
+  if (removed.length) {
+    persist();
+    enqueueFileCleanup(files);
+    runFileCleanup();
+  }
+  return removed.length;
 }
 
 // 写操作短节流：同一目标 300ms 内的重复触发直接忽略，避免网络慢时连点导致状态抖动
@@ -813,6 +1315,7 @@ function addCabinet(cabinet) {
   const data = getData();
   const next = Object.assign({}, cabinet);
   next.createdAt = Number(next.createdAt) || Date.now();
+  next.syncState = isLocalImagePath(next.cover) ? 'pending' : 'synced';
   touch(next);
   // 按 id 幂等：重复提交同一草稿不新增衣橱
   const exists = data.wardrobes.some((current) => current.id === next.id);
@@ -829,7 +1332,13 @@ function addCabinet(cabinet) {
 function updateCabinet(cabinet) {
   const data = getData();
   data.wardrobes = data.wardrobes.map((current) =>
-    current.id === cabinet.id ? touch(Object.assign({}, current, cabinet)) : current
+    current.id === cabinet.id
+      ? touch(
+          Object.assign({}, current, cabinet, {
+            syncState: isLocalImagePath(cabinet.cover) ? 'pending' : 'synced'
+          })
+        )
+      : current
   );
   persist();
 }
@@ -870,12 +1379,22 @@ function removeWardrobe(id) {
       : item
   );
   persist();
+  // 只清理被删衣橱的封面，被转移单品的图片全部保留
+  enqueueFileCleanup([cabinet.cover]);
+  runFileCleanup();
   return { ok: true, moved, targetName: target.name };
 }
 
 function toggleCabinetShare(id) {
   const data = getData();
   if (!data.wardrobes.some((cabinet) => cabinet.id === id)) return;
+  // 家庭模式：共享开关仅管理员可改，且必须经云函数校验
+  if (data.familyId) {
+    toggleFamilyShare(id).catch((error) => {
+      wx.showToast({ title: error.message || '操作失败', icon: 'none' });
+    });
+    return;
+  }
   if (!allowWrite(`share:${id}`)) return;
   data.wardrobes = data.wardrobes.map((cabinet) =>
     cabinet.id === id
@@ -1049,10 +1568,32 @@ function updateLook(look) {
 
 function removeLook(id) {
   const data = getData();
+  const target = data.looks.find((look) => look.id === id);
   markDeleted('looks', id);
   data.looks = data.looks.filter((look) => look.id !== id);
   data.lookFavorites = (data.lookFavorites || []).filter((lookId) => lookId !== id);
   persist();
+  if (target) {
+    enqueueFileCleanup([target.cover]);
+    runFileCleanup();
+  }
+}
+
+// 整理搭配：移除某个单品 id（含已被删除的悬空 id）
+// 仅整理引用，不改搭配名称与封面；重复调用无副作用
+function removeLookItem(lookId, itemId) {
+  if (!lookId || !itemId) return false;
+  const data = getData();
+  const look = data.looks.find((current) => current.id === lookId);
+  if (!look) return false;
+  const ids = look.itemIds || [];
+  if (ids.indexOf(itemId) < 0) return false;
+  const nextIds = ids.filter((id) => id !== itemId);
+  data.looks = data.looks.map((current) =>
+    current.id === lookId ? touch(Object.assign({}, current, { itemIds: nextIds })) : current
+  );
+  persist();
+  return true;
 }
 
 const NAME_MAX = 16;
@@ -1105,6 +1646,12 @@ function loadSampleData() {
     profile: normalizeProfile(cache && cache.profile),
     demoLoaded: true,
     deleted: createDefaultState().deleted,
+    familyId: cache ? cache.familyId : '',
+    familyRole: cache ? cache.familyRole : '',
+    familyName: cache ? cache.familyName : '',
+    // 示例数据不计入累计录入数，保留原值
+    totalAddedCount: cache ? cache.totalAddedCount : 0,
+    levelNotified: cache ? cache.levelNotified : 0,
     onboardingDone: cache ? cache.onboardingDone === true : false,
     updatedAt: now
   };
@@ -1176,12 +1723,21 @@ function removeSampleData() {
 // 清空单品、搭配与收藏，保留衣橱和家庭成员
 function clearItems() {
   const data = getData();
-  (data.items || []).forEach((item) => markDeleted('items', item.id));
-  (data.looks || []).forEach((look) => markDeleted('looks', look.id));
+  const files = [];
+  (data.items || []).forEach((item) => {
+    markDeleted('items', item.id);
+    if (item.image) files.push(item.image);
+  });
+  (data.looks || []).forEach((look) => {
+    markDeleted('looks', look.id);
+    if (look.cover) files.push(look.cover);
+  });
   data.items = [];
   data.looks = [];
   data.lookFavorites = [];
   persist();
+  enqueueFileCleanup(files);
+  runFileCleanup();
 }
 
 function collectCloudFiles(state) {
@@ -1201,6 +1757,10 @@ function collectCloudFiles(state) {
       files.push(look.cover);
     }
   });
+  // 个人头像同样被引用，缺失会被孤儿回收误删
+  if (state.profile && state.profile.avatar && state.profile.avatar.indexOf('cloud://') === 0) {
+    files.push(state.profile.avatar);
+  }
   return files;
 }
 
@@ -1218,6 +1778,8 @@ function deleteCloudFiles(files) {
           .then(() => deleted.concat(chunk))
           .catch((error) => {
             console.error('[Wardrobe] 云存储文件删除失败:', error);
+            // 失败文件进入清理队列，下次启动或网络恢复时重试
+            enqueueFileCleanup(chunk);
             return deleted;
           })
       ),
@@ -1345,6 +1907,185 @@ function submitFeedback(payload, requestId) {
     });
 }
 
+// ---------- 家庭共享 ----------
+// 清空家庭业务数据，保留个人资料、引导状态与累计录入数
+function resetFamilyScopedData() {
+  const data = getData();
+  data.items = [];
+  data.wardrobes = [];
+  data.looks = [];
+  data.lookFavorites = [];
+  data.members = [];
+  data.deleted = createDefaultState().deleted;
+  data.demoLoaded = false;
+}
+
+// 被移除、主动退出或家庭解散：清空家庭数据回到个人空态
+function resetFamilyState() {
+  resetFamilyScopedData();
+  const data = getData();
+  data.familyId = '';
+  data.familyRole = '';
+  data.familyName = '';
+  saveLocal();
+}
+
+// 拉取家庭数据：成员端由云函数按共享范围过滤后返回
+function pullFamilyData() {
+  return callFamily('pullData').then((data) => {
+    if (!cache) cache = createDefaultState();
+    // 个人资料与等级属于本机用户，不参与家庭共享
+    const localProfile = normalizeProfile(cache.profile);
+    const localLevelNotified = Number(cache.levelNotified) || 0;
+    const localCount = typeof cache.totalAddedCount === 'number' ? cache.totalAddedCount : 0;
+    const remote = normalizeState((data && data.state) || {});
+    remote.familyId = (data && data.familyId) || (cache && cache.familyId) || '';
+    remote.familyRole = (data && data.role) || (cache && cache.familyRole) || '';
+    remote.familyName = (data && data.familyName) || (cache && cache.familyName) || '';
+    const merged = mergeStates(cache, remote);
+    cache = merged.state;
+    cache.familyId = remote.familyId;
+    cache.familyRole = remote.familyRole;
+    cache.familyName = remote.familyName;
+    cache.profile = localProfile;
+    cache.levelNotified = localLevelNotified;
+    cache.totalAddedCount = Math.max(localCount, Number(data && data.ownCount) || 0);
+    saveLocal();
+    return merged.dirty ? pushToFamily() : true;
+  });
+}
+
+// 冷启动后台校验成员关系：被移除或家庭已解散时回到个人空态
+function syncFamilyMembership() {
+  if (cloudState !== 'ready' || !wx.cloud) return Promise.resolve(null);
+  return callFamily('getFamily')
+    .then((data) => {
+      const family = data && data.family;
+      if (!family) {
+        if (cache.familyId) resetFamilyState();
+        return null;
+      }
+      const joinedElsewhere = !cache.familyId;
+      const roleChanged = family.role !== cache.familyRole;
+      cache.familyId = family.familyId;
+      cache.familyRole = family.role || '';
+      cache.familyName = family.name || '';
+      saveLocal();
+      // 在另一台设备加入家庭：成员端先清空个人数据，再拉取共享内容
+      if (joinedElsewhere && family.role === 'member') {
+        resetFamilyScopedData();
+        saveLocal();
+      }
+      if (joinedElsewhere || roleChanged) {
+        return pullFamilyData();
+      }
+      return null;
+    })
+    .catch((error) => {
+      console.error('[Wardrobe] 家庭信息刷新失败:', error);
+      return null;
+    });
+}
+
+function getFamilyInfo() {
+  return callFamily('getFamily').then((data) => {
+    const family = data && data.family;
+    if (!family) return null;
+    return family;
+  });
+}
+
+// 加入前预览：仅返回家庭名称与人数，不产生任何加入行为
+function previewFamily(code) {
+  return callFamily('preview', { code }).then((data) => ({
+    name: (data && data.name) || '这个家庭',
+    memberCount: Number(data && data.memberCount) || 0,
+    maxMembers: Number(data && data.maxMembers) || 0
+  }));
+}
+
+// 创建家庭：现有个人数据整体成为家庭数据
+function createFamily(name) {
+  return callFamily('create', { name, profile: getData().profile }).then((data) => {
+    const family = data && data.family;
+    if (!cache) cache = createDefaultState();
+    cache.familyId = family.familyId;
+    cache.familyRole = 'owner';
+    cache.familyName = family.name;
+    saveLocal();
+    return pullFamilyData().then(() => family);
+  });
+}
+
+// 加入家庭：清空本机个人数据，仅展示共享内容
+function joinFamily(code) {
+  return callFamily('join', { code, profile: getData().profile }).then((data) => {
+    const family = data && data.family;
+    resetFamilyScopedData();
+    cache.familyId = family.familyId;
+    cache.familyRole = 'member';
+    cache.familyName = family.name;
+    saveLocal();
+    return pullFamilyData().then(() => family);
+  });
+}
+
+function leaveFamily() {
+  return callFamily('leave').then((data) => {
+    resetFamilyState();
+    // 绑定回个人数据文档，后续写入不再新建重复记录
+    if (data && data.dataDocId) docId = data.dataDocId;
+    return true;
+  });
+}
+
+function removeFamilyMember(openid) {
+  return callFamily('removeMember', { openid }).then(() => true);
+}
+
+// 解散家庭：数据归管理员个人所有，其他成员下次进入时回到空态
+function dissolveFamily() {
+  return callFamily('dissolve').then((data) => {
+    cache.familyId = '';
+    cache.familyRole = '';
+    cache.familyName = '';
+    if (data && data.dataDocId) docId = data.dataDocId;
+    saveLocal();
+    return true;
+  });
+}
+
+function refreshFamilyInvite() {
+  return callFamily('invite').then((data) => data && data.invite);
+}
+
+// 共享开关：家庭模式下仅经云函数，服务端校验管理员身份
+function toggleFamilyShare(id) {
+  const data = getData();
+  const cabinet = data.wardrobes.find((current) => current.id === id);
+  if (!cabinet) return Promise.reject(new Error('衣橱不存在'));
+  const next = cabinet.isShared !== true;
+  if (!allowWrite(`share:${id}`)) return Promise.resolve(!next);
+  return callFamily('toggleShare', { wardrobeId: id, isShared: next }).then(() => {
+    data.wardrobes = data.wardrobes.map((current) =>
+      current.id === id ? touch(Object.assign({}, current, { isShared: next })) : current
+    );
+    saveLocal();
+    return next;
+  });
+}
+
+// ---------- 等级成长 ----------
+// 记录已提示的最高等级：同一等级只提示一次
+function markLevelNotified(level) {
+  const data = getData();
+  const value = Number(level) || 0;
+  if (value <= (Number(data.levelNotified) || 0)) return false;
+  data.levelNotified = value;
+  persist();
+  return true;
+}
+
 module.exports = {
   init,
   isCloudReady,
@@ -1365,6 +2106,23 @@ module.exports = {
   getTransferTarget,
   removeWardrobe,
   toggleCabinetShare,
+  batchMove,
+  batchRemove,
+  getSyncStatus,
+  retrySync,
+  handleNetworkChange,
+  runFileCleanup,
+  markLevelNotified,
+  getFamilyInfo,
+  previewFamily,
+  syncFamilyMembership,
+  createFamily,
+  joinFamily,
+  leaveFamily,
+  removeFamilyMember,
+  dissolveFamily,
+  refreshFamilyInvite,
+  toggleFamilyShare,
   saveImage,
   getMembers,
   addMember,
@@ -1377,8 +2135,11 @@ module.exports = {
   addLook,
   updateLook,
   removeLook,
+  removeLookItem,
   resolveWardrobeName,
   resolveLookName,
+  getWardrobesNeedingCoverResize,
+  applyWardrobeCoverResize,
   loadSampleData,
   hasSampleData,
   removeSampleData,

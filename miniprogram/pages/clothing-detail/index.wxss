@@ -190,14 +190,6 @@
   line-height: 1.8;
 }
 
-.deleteText {
-  display: block;
-  margin-top: 32rpx;
-  text-align: center;
-  font-size: 24rpx;
-  color: #f53f3f;
-}
-
 .actionBar {
   position: fixed;
   left: 0;
@@ -211,53 +203,56 @@
   z-index: 20;
 }
 
-.ghostBtn {
+/* 底部四按钮：编辑、转移、喜欢、删除（R42） */
+.barBtn {
+  flex: 1;
   height: 96rpx;
-  padding: 0 32rpx;
   margin-right: 16rpx;
   border-radius: 48rpx;
-  border: 1rpx solid #ede8f7;
-  background: #ffffff;
+  box-sizing: border-box;
   display: flex;
   align-items: center;
   justify-content: center;
   transition: all 0.25s ease;
 }
-.ghostBtn:active {
-  opacity: 0.85;
+.barBtn:last-child {
+  margin-right: 0;
+}
+.barBtn:active {
+  opacity: 0.9;
+  transform: scale(0.99);
 }
 
-.ghostBtnText {
+.ghostBtn {
+  background: #ffffff;
+  border: 1rpx solid #ede8f7;
+}
+
+.barBtnText {
   font-size: 28rpx;
   color: #6b6480;
   white-space: nowrap;
 }
 
-.primaryBtn {
-  flex: 1;
-  height: 96rpx;
-  border-radius: 48rpx;
-  background: linear-gradient(135deg, #7b5bd6 0%, #a189ec 100%);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  transition: all 0.25s ease;
-}
-.primaryBtn:active {
-  opacity: 0.9;
-  transform: scale(0.99);
+.likeBtn {
+  background: #ffffff;
+  border: 1rpx solid #ede8f7;
 }
 
-.primaryBtnIcon {
-  width: 32rpx;
-  height: 32rpx;
-  margin-right: 8rpx;
+.likeBtnText {
+  font-size: 28rpx;
+  color: #7b5bd6;
+  white-space: nowrap;
 }
 
-.primaryBtnText {
-  font-size: 32rpx;
-  font-weight: 600;
-  color: #ffffff;
+.deleteBtn {
+  background: #ffffff;
+  border: 1rpx solid #f8d9e0;
+}
+
+.deleteBtnText {
+  font-size: 28rpx;
+  color: #e8556f;
   white-space: nowrap;
 }
 
@@ -265,7 +260,132 @@
   opacity: 0.8;
 }
 
+.infoHeartTap {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 88rpx;
+  height: 88rpx;
+  border-radius: 999rpx;
+  transition: transform 0.25s cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+.infoItemClickable:active .infoHeartTap {
+  transform: scale(0.88);
+}
+
 .infoHeart {
-  width: 36rpx;
-  height: 36rpx;
+  width: 40rpx;
+  height: 40rpx;
+}
+
+/* 删除前提示弹窗（R46） */
+.deleteMask {
+  position: fixed;
+  left: 0;
+  right: 0;
+  top: 0;
+  bottom: 0;
+  z-index: 100;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 60rpx;
+  background: rgba(20, 16, 34, 0.45);
+}
+
+.deleteModal {
+  width: 100%;
+  padding: 40rpx 32rpx 32rpx;
+  border-radius: 24rpx;
+  background: #ffffff;
+  box-sizing: border-box;
+}
+
+.deleteTitle {
+  display: block;
+  font-size: 32rpx;
+  font-weight: 600;
+  color: #2b2440;
+  text-align: center;
+}
+
+.deleteLookTip {
+  display: flex;
+  align-items: center;
+  margin-top: 28rpx;
+  padding: 20rpx;
+  border-radius: 16rpx;
+  background: #f7f4fc;
+}
+
+.deleteLookThumb {
+  flex-shrink: 0;
+  width: 96rpx;
+  height: 120rpx;
+  margin-right: 20rpx;
+  border-radius: 8rpx;
+  background: #f3eefb;
+}
+
+.deleteLookText {
+  flex: 1;
+  min-width: 0;
+  font-size: 28rpx;
+  font-weight: 500;
+  line-height: 1.5;
+  color: #2b2440;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.deleteDesc {
+  display: block;
+  margin-top: 24rpx;
+  font-size: 26rpx;
+  line-height: 1.6;
+  color: #6b6480;
+  text-align: center;
+}
+
+.deleteActions {
+  display: flex;
+  margin-top: 36rpx;
+}
+
+.deleteBtn {
+  flex: 1;
+  height: 88rpx;
+  border-radius: 44rpx;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.deleteBtn:active {
+  opacity: 0.88;
+}
+
+.deleteCancelBtn {
+  margin-right: 20rpx;
+  background: #f3eefb;
+}
+
+.deleteCancelText {
+  font-size: 30rpx;
+  font-weight: 500;
+  color: #6b6480;
+}
+
+.deleteConfirmBtn {
+  background: #e8556f;
+}
+
+.deleteConfirmText {
+  font-size: 30rpx;
+  font-weight: 600;
+  color: #ffffff;
 }

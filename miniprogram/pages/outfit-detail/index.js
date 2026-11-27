@@ -1,5 +1,7 @@
 const store = require('../../utils/store');
-const { pickLookCover } = require('../../utils/look');
+const media = require('../../utils/media');
+const { pickLookCover, FALLBACK_COVER, countLookItems } = require('../../utils/look');
+const { SLOT_LIST, getSlotKeyForCategory } = require('../../utils/category');
 
 Page({
   data: {
@@ -9,8 +11,11 @@ Page({
     cover: '',
     favorite: false,
     pendingCover: false,
-    items: [],
-    validCount: 0
+    groups: [],
+    validCount: 0,
+    missingCount: 0,
+    countText: '',
+    showPrivacy: false
   },
 
   onLoad(options) {
@@ -30,24 +35,53 @@ Page({
 
     const state = store.getState();
     const byId = new Map(state.items.map((item) => [item.id, item]));
-    const items = (look.itemIds || []).map((itemId) => {
+    // 按 6 个固定槽位分组展示，历史搭配依分类实时归位
+    const groups = SLOT_LIST.map((slot) => ({ key: slot.key, label: slot.label, items: [] }));
+    const other = { key: 'other', label: '其他单品', items: [] };
+    // 件数按有效单品统计，已删除的悬空引用单独计数
+    const counts = countLookItems(look, state.items);
+
+    (look.itemIds || []).forEach((itemId) => {
       const item = byId.get(itemId);
       if (!item) {
-        return { id: itemId, name: '单品已删除', image: '', missing: true };
+        other.items.push({ id: itemId, name: '单品已删除', image: '', missing: true });
+        return;
       }
-      return { id: item.id, name: item.name, image: item.image, missing: false };
+      const meta = { id: item.id, name: item.name, image: item.image, missing: false };
+      const slotKey = getSlotKeyForCategory(item.category);
+      const group = groups.find((current) => current.key === slotKey);
+      (group || other).items.push(meta);
     });
+
+    const visibleGroups = groups.filter((group) => group.items.length);
+    if (other.items.length) {
+      visibleGroups.push(other);
+    }
 
     this.setData({
       notFound: false,
       look: { id: look.id },
-      title: look.name,
+      title: look.name || '未命名搭配',
       cover: pickLookCover(look, state.items),
       favorite: look.favorite === true,
       pendingCover: look.syncState === 'pending' && !!look.cover,
-      items,
-      validCount: items.filter((item) => !item.missing).length
+      groups: visibleGroups,
+      validCount: counts.validCount,
+      missingCount: counts.missingCount,
+      countText:
+        `${counts.validCount} 件单品` +
+        (counts.missingCount > 0 ? ` · ${counts.missingCount} 件已删除` : '')
     });
+  },
+
+  // 整理：移除搭配里已删除单品的占位，重复点击无副作用
+  removeMissing(event) {
+    const id = event.currentTarget.dataset.id;
+    if (!id) return;
+    if (store.removeLookItem(this.lookId, id)) {
+      wx.showToast({ title: '已移除', icon: 'none' });
+      this.refresh();
+    }
   },
 
   toggleFavorite() {
@@ -56,27 +90,76 @@ Page({
     this.refresh();
   },
 
+  // 封面文件失效（如违规被移除）时回落兜底封面
+  handleCoverError() {
+    if (this.data.cover !== FALLBACK_COVER) {
+      this.setData({ cover: FALLBACK_COVER });
+    }
+  },
+
+  // 单品图片失效时展示「图片不可用」占位
+  handleItemImageError(event) {
+    const id = event.currentTarget.dataset.id;
+    this.setData({
+      groups: this.data.groups.map((group) => ({
+        key: group.key,
+        label: group.label,
+        items: group.items.map((item) =>
+          item.id === id ? Object.assign({}, item, { image: '' }) : item
+        )
+      }))
+    });
+  },
+
   // 更换封面：拍照/相册 → 4:5 裁切 → 回填并上传
+  // 直接调用选图，由微信在需要授权时挂起并触发隐私弹窗
   chooseCover() {
+    this.pickCover();
+  },
+
+  pickCover() {
     if (this.choosing) return;
     this.choosing = true;
-    const that = this;
-    wx.chooseMedia({
-      count: 1,
-      mediaType: ['image'],
-      sourceType: ['album', 'camera'],
-      sizeType: ['compressed'],
-      success(res) {
-        that.choosing = false;
-        if (res.tempFiles && res.tempFiles.length > 0) {
-          that.openCrop(res.tempFiles[0].tempFilePath);
-        }
-      },
-      fail(error) {
-        that.choosing = false;
-        console.error('[OutfitDetail] 获取封面照片失败:', error);
+    media.chooseImage(['album', 'camera']).then((result) => {
+      this.choosing = false;
+      if (result.status === 'needPrivacy') {
+        this.pendingSource = result.sourceType || ['album', 'camera'];
+        this.setData({ showPrivacy: true });
+        return;
       }
+      this.applyPick(result);
     });
+  },
+
+  applyPick(result) {
+    if (result.status !== 'ok') {
+      media.notifyFailure(result, '未获取到照片，请检查相册权限');
+      return;
+    }
+    this.openCrop(result.file.tempFilePath);
+  },
+
+  // 由 app.js 的隐私授权监听调用
+  showPrivacyPopup() {
+    this.setData({ showPrivacy: true });
+  },
+
+  // 点击同意后微信已记录授权，继续完成刚才被拦下的选图
+  handlePrivacyAgree() {
+    this.setData({ showPrivacy: false });
+    const source = this.pendingSource;
+    this.pendingSource = null;
+    if (!source || this.choosing) return;
+    this.choosing = true;
+    media.chooseAfterAgree(source).then((result) => {
+      this.choosing = false;
+      this.applyPick(result);
+    });
+  },
+
+  handlePrivacyDisagree() {
+    this.pendingSource = null;
+    this.setData({ showPrivacy: false });
   },
 
   openCrop(src) {
@@ -109,7 +192,7 @@ Page({
         this.refresh();
         return;
       }
-      wx.showToast({ title: '封面未同步，稍后自动重试', icon: 'none' });
+      wx.showToast({ title: '封面未同步', icon: 'none' });
     });
   },
 

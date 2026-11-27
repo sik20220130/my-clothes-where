@@ -1,0 +1,24 @@
+<view class="page">
+  <view class="brand">
+    <view class="logo mw-icon mw-icon-hanger"></view>
+    <text class="appName">我的衣服在哪</text>
+    <text class="version">{{version}}</text>
+  </view>
+
+  <view class="card">
+    <text class="desc">衣物收纳、搭配记录与多衣橱管理，让你随时找到想穿的那一件。</text>
+  </view>
+
+  <view class="group">
+    <view class="row rowLast" bindtap="handlePrivacy">
+      <view class="rowIconWrap"><view class="rowIcon mw-icon mw-icon-info"></view></view>
+      <view class="rowText">
+        <text class="rowTitle">隐私保护指引</text>
+        <text class="rowDesc">查看相册、摄像头等信息的授权说明</text>
+      </view>
+      <text class="rowArrow">›</text>
+    </view>
+  </view>
+
+  <text class="footer">愿你的每一天，都被魔法点亮</text>
+</view>

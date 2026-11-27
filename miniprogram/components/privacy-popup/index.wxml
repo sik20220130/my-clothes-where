@@ -1,7 +1,7 @@
 <view class="mask" wx:if="{{show}}" catchtouchmove="noop">
   <view class="card">
     <text class="title">隐私保护提示</text>
-    <text class="desc">为了拍摄或从相册选择单品照片，需要你授权访问相册与摄像头。拒绝授权也不影响手动填写并保存单品信息。</text>
+    <text class="desc">为了拍摄或从相册选择单品照片、设置头像，以及复制用户 ID 与家庭邀请码，需要你授权访问相册、摄像头与剪切板。拒绝授权也不影响手动填写并保存单品信息。</text>
     <text class="link" bindtap="openContract">查看《用户隐私保护指引》</text>
     <view class="actions">
       <view class="btn ghost" bindtap="handleDisagree">

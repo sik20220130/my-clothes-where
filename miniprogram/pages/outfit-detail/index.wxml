@@ -11,7 +11,7 @@
 
   <block wx:elif="{{look}}">
     <view class="coverArea">
-      <image class="cover" src="{{cover}}" mode="aspectFill" />
+      <image class="cover" src="{{cover}}" mode="aspectFill" binderror="handleCoverError" />
       <view class="coverAction" catchtap="chooseCover">
         <view class="coverActionIcon mw-icon mw-icon-camera"></view>
         <text class="coverActionText">更换封面</text>
@@ -29,23 +29,41 @@
           <text class="favText">{{favorite ? '已喜欢' : '喜欢'}}</text>
         </view>
       </view>
-      <text class="meta">{{validCount}} 件单品</text>
+      <text class="meta">{{countText}}</text>
 
-      <view class="itemGrid">
-        <view
-          class="itemCell"
-          wx:for="{{items}}"
-          wx:key="id"
-          data-id="{{item.missing ? '' : item.id}}"
-          bindtap="goItem"
-        >
-          <image class="itemThumb" wx:if="{{item.image}}" src="{{item.image}}" mode="aspectFill" />
-          <view class="itemThumb itemThumbMissing" wx:else>
-            <text class="itemMissing">单品已删除</text>
+      <block wx:if="{{validCount > 0}}">
+        <view class="slotGroup" wx:for="{{groups}}" wx:key="key" wx:for-item="group">
+          <text class="slotGroupLabel">{{group.label}}</text>
+          <view class="itemGrid">
+            <view
+              class="itemCell"
+              wx:for="{{group.items}}"
+              wx:key="id"
+              data-id="{{item.missing ? '' : item.id}}"
+              bindtap="goItem"
+            >
+              <view class="itemThumbWrap">
+                <image class="itemThumb" wx:if="{{item.image}}" src="{{item.image}}" mode="aspectFill" data-id="{{item.id}}" binderror="handleItemImageError" />
+                <view class="itemThumb itemThumbMissing" wx:else>
+                  <text class="itemMissing">{{item.missing ? '单品已删除' : '图片不可用'}}</text>
+                </view>
+                <view class="itemRemove" wx:if="{{item.missing}}" data-id="{{item.id}}" catchtap="removeMissing">
+                  <view class="itemRemoveIcon mw-icon mw-icon-close"></view>
+                </view>
+              </view>
+              <text class="itemName {{item.missing ? 'itemNameMissing' : ''}}">{{item.name}}</text>
+            </view>
           </view>
-          <text class="itemName {{item.missing ? 'itemNameMissing' : ''}}">{{item.name}}</text>
         </view>
-      </view>
+      </block>
+
+      <empty-state
+        wx:else
+        illustration="outfit-empty"
+        title="这套搭配的单品都已删除"
+        action-text="编辑搭配"
+        bind:action="goEdit"
+      />
     </view>
 
     <view class="actionBar">
@@ -57,4 +75,10 @@
       </view>
     </view>
   </block>
+
+  <privacy-popup
+    show="{{showPrivacy}}"
+    bind:agree="handlePrivacyAgree"
+    bind:disagree="handlePrivacyDisagree"
+  />
 </view>

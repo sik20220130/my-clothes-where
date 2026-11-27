@@ -114,10 +114,22 @@
   color: #9c95b0;
 }
 
+.slotGroup {
+  margin-top: 24rpx;
+}
+
+.slotGroupLabel {
+  display: block;
+  padding-left: 8rpx;
+  font-size: 24rpx;
+  font-weight: 600;
+  color: #6b6480;
+}
+
 .itemGrid {
   display: flex;
   flex-wrap: wrap;
-  margin: 24rpx -8rpx 0;
+  margin: 12rpx -8rpx 0;
 }
 
 .itemCell {
@@ -128,6 +140,36 @@
 
 .itemCell:active {
   opacity: 0.86;
+}
+
+.itemThumbWrap {
+  position: relative;
+}
+
+.itemRemove {
+  position: absolute;
+  top: 0;
+  right: 0;
+  width: 88rpx;
+  height: 88rpx;
+  display: flex;
+  align-items: flex-start;
+  justify-content: flex-end;
+}
+
+.itemRemoveIcon {
+  width: 32rpx;
+  height: 32rpx;
+  margin: 8rpx 8rpx 0 0;
+  padding: 6rpx;
+  border-radius: 999rpx;
+  box-sizing: content-box;
+  color: #ffffff;
+  background: rgba(43, 36, 64, 0.56);
+}
+
+.itemRemove:active .itemRemoveIcon {
+  opacity: 0.8;
 }
 
 .itemThumb {

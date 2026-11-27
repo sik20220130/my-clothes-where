@@ -24,7 +24,7 @@
           <image class="thumb" src="{{clothing.image}}" mode="aspectFill" />
           <view class="itemInfo">
             <text class="itemName">{{clothing.name}}</text>
-            <text class="itemMeta">{{clothing.categoryLabel}} · {{clothing.color}}</text>
+            <text class="itemMeta">{{clothing.categoryLabel}}<block wx:if="{{clothing.color}}"> · {{clothing.color}}</block></text>
           </view>
           <view class="itemFav mw-icon mw-icon-heart-fill" wx:if="{{clothing.favorite}}"></view>
         </view>

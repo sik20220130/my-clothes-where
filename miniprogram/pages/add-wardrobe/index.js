@@ -1,4 +1,6 @@
 const store = require('../../utils/store');
+const security = require('../../utils/security');
+const media = require('../../utils/media');
 
 Page({
   data: {
@@ -18,6 +20,9 @@ Page({
     if (!id) return;
     const cabinet = store.getCabinet(id);
     if (!cabinet) return;
+    // 记录进入页面时的封面与规格版本，未换图时不得把旧横图误标为已重裁
+    this.originalCover = cabinet.cover || '';
+    this.originalCoverVersion = cabinet.coverVersion || 1;
     this.setData({
       id: cabinet.id,
       isEdit: true,
@@ -29,32 +34,35 @@ Page({
     wx.setNavigationBarTitle({ title: '编辑衣橱' });
   },
 
+  // 直接调用选图，由微信在需要授权时挂起并触发隐私弹窗
   chooseImage(event) {
-    const source = event.currentTarget.dataset.source;
+    this.pickImage(event.currentTarget.dataset.source);
+  },
+
+  pickImage(source) {
     if (this.choosing) return;
     this.choosing = true;
-    const that = this;
-    wx.chooseMedia({
-      count: 1,
-      mediaType: ['image'],
-      sourceType: [source],
-      sizeType: ['compressed'],
-      success(res) {
-        that.choosing = false;
-        if (res.tempFiles && res.tempFiles.length > 0) {
-          // 选图后必须进入裁切页，不允许跳过直接上传
-          that.openCrop(res.tempFiles[0].tempFilePath);
-        }
-      },
-      fail(error) {
-        that.choosing = false;
-        console.error('[AddWardrobe] 选择照片失败:', error);
-        wx.showToast({ title: '未获取到照片，将使用默认封面', icon: 'none' });
+    media.chooseImage(source).then((result) => {
+      this.choosing = false;
+      if (result.status === 'needPrivacy') {
+        this.pendingSource = source;
+        this.setData({ showPrivacy: true });
+        return;
       }
+      this.applyPick(result);
     });
   },
 
-  // 跳转裁切页（封面 15:8），确认后回填裁切结果
+  applyPick(result) {
+    if (result.status !== 'ok') {
+      media.notifyFailure(result, '未获取到照片，将使用默认封面');
+      return;
+    }
+    // 选图后必须进入裁切页，不允许跳过直接上传
+    this.openCrop(result.file.tempFilePath);
+  },
+
+  // 跳转裁切页（封面 3:4），确认后回填裁切结果
   openCrop(src) {
     const that = this;
     wx.navigateTo({
@@ -74,15 +82,22 @@ Page({
     this.setData({ showPrivacy: true });
   },
 
-  // open-type="agreePrivacyAuthorization" 点击后微信会自动放行原接口，这里只需关闭弹窗
+  // 由微信 privacy-popup 的同意按钮回调：此时微信已记录同意，继续完成刚才被拦下的选图
   handlePrivacyAgree() {
-    getApp().globalData.privacyResolve = null;
     this.setData({ showPrivacy: false });
+    const source = this.pendingSource;
+    this.pendingSource = null;
+    if (!source || this.choosing) return;
+    this.choosing = true;
+    media.chooseAfterAgree(source).then((result) => {
+      this.choosing = false;
+      this.applyPick(result);
+    });
   },
 
   // 拒绝授权：不影响手动填写衣橱信息
   handlePrivacyDisagree() {
-    getApp().resolvePrivacy(false);
+    this.pendingSource = null;
     this.setData({ showPrivacy: false });
   },
 
@@ -100,48 +115,67 @@ Page({
     // 名称可留空：留空自动命名「我的衣橱N」；名称允许重复，不做同名拦截
     const resolved = store.resolveWardrobeName(name);
     this.saving = true;
-    const trimmedName = resolved.name;
-    const cabinet = {
-      id: id || this.draftId,
-      name: trimmedName,
-      location: location.trim() || '未填写位置',
-      // 未选封面时留空，前端回落内置默认封面，不写外链
-      cover: cover || '',
-      isShared
-    };
-    const saveTask = cover ? store.saveImage(cover) : Promise.resolve('');
-    // 封面需上传时展示加载动画，避免重复提交
-    if (cover) {
-      wx.showLoading({ title: isEdit ? '保存中' : '创建中', mask: true });
-    }
-    saveTask.then((savedCover) => {
-      if (cover) {
-        wx.hideLoading();
-      }
-      cabinet.cover = savedCover || '';
-      const pending = !!cabinet.cover && store.isLocalImagePath(cabinet.cover);
-      if (isEdit) {
-        store.updateCabinet(cabinet);
-      } else {
-        store.addCabinet(cabinet);
-      }
-      if (pending) {
-        wx.showToast({ title: '已保存，封面未同步', icon: 'none', duration: 1600 });
-      } else {
-        wx.showToast({
-          title: isEdit ? '衣橱已更新' : '衣橱已添加',
-          icon: 'success',
-          duration: 800
+    // 文字先送审；命中违规中止保存，检测异常按放行处理
+    security
+      .checkTexts(
+        [
+          { key: 'name', content: resolved.name },
+          { key: 'location', content: location }
+        ],
+        3
+      )
+      .then((result) => {
+        if (result.risky.length) {
+          this.saving = false;
+          wx.showToast({ title: security.BLOCKED_TIP, icon: 'none' });
+          return;
+        }
+        const trimmedName = resolved.name;
+        const cabinet = {
+          id: id || this.draftId,
+          name: trimmedName,
+          location: location.trim() || '未填写位置',
+          // 未选封面时留空，前端回落内置默认封面，不写外链
+          cover: cover || '',
+          isShared
+        };
+        const saveTask = cover ? store.saveImage(cover) : Promise.resolve('');
+        // 封面需上传时展示加载动画，避免重复提交
+        if (cover) {
+          wx.showLoading({ title: isEdit ? '保存中' : '创建中', mask: true });
+        }
+        saveTask.then((savedCover) => {
+          if (cover) {
+            wx.hideLoading();
+          }
+          cabinet.cover = savedCover || '';
+          // 换了封面（或新建）才标记为已按 3:4 处理；编辑时保留原图则沿用旧版本号，交给启动重裁
+          const coverUnchanged = isEdit && (savedCover || '') === this.originalCover;
+          cabinet.coverVersion = coverUnchanged ? this.originalCoverVersion : 2;
+          const pending = !!cabinet.cover && store.isLocalImagePath(cabinet.cover);
+          if (isEdit) {
+            store.updateCabinet(cabinet);
+          } else {
+            store.addCabinet(cabinet);
+          }
+          if (pending) {
+            wx.showToast({ title: '已保存，封面未同步', icon: 'none', duration: 1600 });
+          } else {
+            wx.showToast({
+              title: isEdit ? '衣橱已更新' : '衣橱已添加',
+              icon: 'success',
+              duration: 800
+            });
+          }
+          setTimeout(() => wx.navigateBack(), pending ? 1200 : 800);
+        }).catch((error) => {
+          console.error('[AddWardrobe] 保存失败:', error);
+          if (cover) {
+            wx.hideLoading();
+          }
+          this.saving = false;
+          wx.showToast({ title: '保存失败，请重试', icon: 'none' });
         });
-      }
-      setTimeout(() => wx.navigateBack(), pending ? 1200 : 800);
-    }).catch((error) => {
-      console.error('[AddWardrobe] 保存失败:', error);
-      if (cover) {
-        wx.hideLoading();
-      }
-      this.saving = false;
-      wx.showToast({ title: '保存失败，请重试', icon: 'none' });
-    });
+      });
   }
 });

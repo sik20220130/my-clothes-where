@@ -16,7 +16,10 @@
     "pages/onboarding/index",
     "pages/feedback/index",
     "pages/profile-edit/index",
-    "pages/image-crop/index"
+    "pages/image-crop/index",
+    "pages/whitelist/index",
+    "pages/feedback-admin/index",
+    "pages/about/index"
   ],
   "window": {
     "backgroundTextStyle": "light",
@@ -58,6 +61,7 @@
     ]
   },
   "style": "v2",
+  "lazyCodeLoading": "requiredComponents",
   "__usePrivacyCheck__": true,
   "sitemapLocation": "sitemap.json"
 }

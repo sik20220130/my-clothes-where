@@ -1,15 +1,38 @@
 const store = require('../../utils/store');
-const { pickLookCover, FALLBACK_COVER } = require('../../utils/look');
+const access = require('../../utils/cloud');
+const { pickLookCover, FALLBACK_COVER, countLookItems } = require('../../utils/look');
+
+const cachedAccess = access.getCachedAccess();
 
 Page({
   data: {
     lookCards: [],
     itemCount: 0,
-    canBuild: false
+    canBuild: false,
+    // 云端同步失败提示（本地已保存，点击可重试）
+    syncFailed: false,
+    syncing: false,
+    // 同步状态属于 1.1，仅白名单用户可见
+    whitelisted: cachedAccess.whitelisted
   },
 
   onShow() {
+    this.loadAccess();
     this.refresh();
+  },
+
+  // 白名单状态：先用缓存渲染，异步刷新后更新入口
+  loadAccess() {
+    this.applyAccess(access.getCachedAccess());
+    access.checkWhitelist(false).then((result) => this.applyAccess(result));
+  },
+
+  applyAccess(result) {
+    const whitelisted = result.whitelisted === true;
+    this.setData({
+      whitelisted,
+      syncFailed: whitelisted && store.getSyncStatus().state === 'failed'
+    });
   },
 
   refresh() {
@@ -19,15 +42,37 @@ Page({
       name: look.name,
       favorite: look.favorite === true,
       cover: pickLookCover(look, items),
-      itemCount: (look.itemIds || []).length,
+      itemCount: countLookItems(look, items).validCount,
       syncState: look.syncState
     }));
 
     this.setData({
       lookCards,
       itemCount: items.length,
-      canBuild: items.length >= 2
+      canBuild: items.length >= 2,
+      syncFailed: this.data.whitelisted && store.getSyncStatus().state === 'failed'
     });
+  },
+
+  // 同步失败横幅：手动重试一次，成功后横幅消失
+  handleRetrySync() {
+    if (this.data.syncing) return;
+    this.setData({ syncing: true });
+    store
+      .retrySync(true)
+      .then(() => {
+        this.setData({ syncing: false });
+        this.refresh();
+        wx.showToast({
+          title: store.getSyncStatus().state === 'failed' ? '仍未同步，请稍后重试' : '同步完成',
+          icon: 'none'
+        });
+      })
+      .catch(() => {
+        this.setData({ syncing: false });
+        this.refresh();
+        wx.showToast({ title: '仍未同步，请稍后重试', icon: 'none' });
+      });
   },
 
   goLook(event) {

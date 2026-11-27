@@ -5,18 +5,31 @@ Component({
     item: {
       type: Object,
       value: {}
+    },
+    // 批量模式下的选中态；不影响现有调用
+    selected: {
+      type: Boolean,
+      value: false
+    },
+    batchMode: {
+      type: Boolean,
+      value: false
     }
   },
 
   data: {
-    categoryLabel: ''
+    categoryLabel: '',
+    categoryIcon: ''
   },
 
   observers: {
     item(item) {
       if (!item || !item.category) return;
       const meta = CATEGORY_META[item.category];
-      this.setData({ categoryLabel: meta ? meta.label : '' });
+      this.setData({
+        categoryLabel: meta ? meta.label : '',
+        categoryIcon: meta ? meta.icon : ''
+      });
     }
   },
 

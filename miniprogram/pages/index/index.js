@@ -1,5 +1,5 @@
 const store = require('../../utils/store');
-const { pickLookCover, FALLBACK_COVER } = require('../../utils/look');
+const { pickLookCover, FALLBACK_COVER, countLookItems } = require('../../utils/look');
 const { greeting, formatMD, weekLabel } = require('../../utils/date');
 
 const AVATAR = '/assets/avatar/default.png';
@@ -85,16 +85,21 @@ Page({
     }
     const state = store.getState();
     const items = store.getSortedItems();
-    const lookCards = store.getSortedLooks().map((look) => ({
-      id: look.id,
-      name: look.name,
-      favorite: look.favorite === true,
-      cover: pickLookCover(look, items),
-      itemCount: (look.itemIds || []).length,
-      syncState: look.syncState
-    }));
+    // 首页只展示已标记喜欢的搭配
+    const lookCards = store
+      .getSortedLooks()
+      .filter((look) => look.favorite === true)
+      .map((look) => ({
+        id: look.id,
+        name: look.name,
+        favorite: true,
+        cover: pickLookCover(look, items),
+        itemCount: countLookItems(look, items).validCount,
+        syncState: look.syncState
+      }));
 
     this.setData({
+      avatar: (state.profile && state.profile.avatar) || AVATAR,
       totalCount: state.items.length,
       wardrobeCount: state.wardrobes.length,
       lookCards,
@@ -127,6 +132,13 @@ Page({
   handleFavorite(event) {
     store.toggleLookFavorite(event.detail.id);
     this.refresh();
+  },
+
+  // 头像文件失效（如违规被移除）时回落默认头像
+  handleAvatarError() {
+    if (this.data.avatar !== AVATAR) {
+      this.setData({ avatar: AVATAR });
+    }
   },
 
   // 封面加载失败：降级到本地兜底封面

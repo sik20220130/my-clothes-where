@@ -1,4 +1,6 @@
 const store = require('../../utils/store');
+const security = require('../../utils/security');
+const media = require('../../utils/media');
 
 const TYPE_OPTIONS = [
   { key: 'suggestion', label: '功能建议' },
@@ -8,6 +10,11 @@ const TYPE_OPTIONS = [
 
 const CONTENT_MIN = 10;
 const CONTENT_MAX = 300;
+
+// 按字符计数：emoji 等补充平面字符只算 1 个字
+function countChars(text) {
+  return Array.from(text || '').length;
+}
 
 function getAppVersion() {
   try {
@@ -53,14 +60,15 @@ Page({
     const content = event.detail.value || '';
     this.setData({
       content,
-      contentLength: content.length,
+      contentLength: countChars(content),
       canSubmit: this.checkCanSubmit(content)
     });
   },
 
   checkCanSubmit(content) {
     const text = (content || '').trim();
-    return text.length >= CONTENT_MIN && text.length <= CONTENT_MAX;
+    const length = countChars(text);
+    return length >= CONTENT_MIN && length <= CONTENT_MAX;
   },
 
   handleContactInput(event) {
@@ -68,25 +76,32 @@ Page({
   },
 
   // 截图：相册选图 → 压缩长边 ≤1600 → 上传（不进入裁切页）
+  // 直接调用选图，由微信在需要授权时挂起并触发隐私弹窗
   chooseShot() {
     if (this.data.submitting) return;
-    const that = this;
-    wx.chooseMedia({
-      count: 1,
-      mediaType: ['image'],
-      sourceType: ['album'],
-      sizeType: ['compressed'],
-      success(res) {
-        if (res.tempFiles && res.tempFiles.length > 0) {
-          that.uploadShot(res.tempFiles[0].tempFilePath);
-        }
-      },
-      fail(error) {
-        console.error('[Feedback] 选择截图失败:', error);
-        that.setData({ shotTip: '未授权相册' });
-        wx.showToast({ title: '未授权相册，可不带图提交', icon: 'none' });
+    this.pickShot();
+  },
+
+  pickShot() {
+    media.chooseImage('album').then((result) => {
+      if (result.status === 'needPrivacy') {
+        this.pendingSource = 'album';
+        this.setData({ showPrivacy: true });
+        return;
       }
+      this.applyPick(result);
     });
+  },
+
+  applyPick(result) {
+    if (result.status === 'ok') {
+      this.uploadShot(result.file.tempFilePath);
+      return;
+    }
+    if (result.status === 'denied' || result.status === 'privacy') {
+      this.setData({ shotTip: '未授权相册' });
+    }
+    media.notifyFailure(result, '未授权相册，可不带图提交');
   },
 
   uploadShot(filePath) {
@@ -132,44 +147,61 @@ Page({
     this.setData({ submitting: true });
     // 提交未返回前展示加载动画并遮罩，避免重复点击
     wx.showLoading({ title: '提交中', mask: true });
-    // 同一份内容的重试复用同一 requestId，服务端据此幂等去重
-    this.requestId = this.requestId || store.createRequestId();
-    store
-      .submitFeedback(
-        {
-          type: this.data.type,
-          content,
-          contact: (this.data.contact || '').trim(),
-          image: this.data.image || '',
-          appVersion: getAppVersion(),
-          systemInfo: getSystemInfo()
-        },
-        this.requestId
+    // 反馈与联系方式先送审；命中违规中止提交，检测异常按放行处理
+    security
+      .checkTexts(
+        [
+          { key: 'content', content },
+          { key: 'contact', content: this.data.contact }
+        ],
+        2
       )
-      .then(() => {
-        wx.hideLoading();
-        this.requestId = '';
-        this.setData({
-          submitting: false,
-          content: '',
-          contentLength: 0,
-          contact: '',
-          image: '',
-          shotTip: '',
-          canSubmit: false
-        });
-        wx.showToast({ title: '已收到你的反馈', icon: 'none' });
-        setTimeout(() => wx.navigateBack(), 800);
-      })
-      .catch((error) => {
-        console.error('[Feedback] 提交失败:', error);
-        wx.hideLoading();
-        this.setData({ submitting: false });
-        const message =
-          error && error.message && error.message.length <= 20
-            ? error.message
-            : '提交失败，请稍后重试';
-        wx.showToast({ title: message, icon: 'none' });
+      .then((result) => {
+        if (result.risky.length) {
+          wx.hideLoading();
+          this.setData({ submitting: false });
+          wx.showToast({ title: security.BLOCKED_TIP, icon: 'none' });
+          return;
+        }
+        // 同一份内容的重试复用同一 requestId，服务端据此幂等去重
+        this.requestId = this.requestId || store.createRequestId();
+        store
+          .submitFeedback(
+            {
+              type: this.data.type,
+              content,
+              contact: (this.data.contact || '').trim(),
+              image: this.data.image || '',
+              appVersion: getAppVersion(),
+              systemInfo: getSystemInfo()
+            },
+            this.requestId
+          )
+          .then(() => {
+            wx.hideLoading();
+            this.requestId = '';
+            this.setData({
+              submitting: false,
+              content: '',
+              contentLength: 0,
+              contact: '',
+              image: '',
+              shotTip: '',
+              canSubmit: false
+            });
+            wx.showToast({ title: '已收到你的反馈', icon: 'none' });
+            setTimeout(() => wx.navigateBack(), 800);
+          })
+          .catch((error) => {
+            console.error('[Feedback] 提交失败:', error);
+            wx.hideLoading();
+            this.setData({ submitting: false });
+            const message =
+              error && error.message && error.message.length <= 20
+                ? error.message
+                : '提交失败，请稍后重试';
+            wx.showToast({ title: message, icon: 'none' });
+          });
       });
   },
 
@@ -178,13 +210,17 @@ Page({
     this.setData({ showPrivacy: true });
   },
 
+  // 点击同意后微信已记录授权，继续完成刚才被拦下的选图
   handlePrivacyAgree() {
-    getApp().globalData.privacyResolve = null;
     this.setData({ showPrivacy: false });
+    const source = this.pendingSource;
+    this.pendingSource = null;
+    if (!source) return;
+    media.chooseAfterAgree(source).then((result) => this.applyPick(result));
   },
 
   handlePrivacyDisagree() {
-    getApp().resolvePrivacy(false);
+    this.pendingSource = null;
     this.setData({ showPrivacy: false });
   }
 });

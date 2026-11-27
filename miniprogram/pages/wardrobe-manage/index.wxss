@@ -56,12 +56,34 @@
   box-shadow: 0 2rpx 12rpx rgba(0, 0, 0, 0.08);
 }
 
+.coverWrap {
+  position: relative;
+  width: 180rpx;
+  height: 240rpx;
+  flex-shrink: 0;
+}
+
 .cover {
   width: 180rpx;
-  height: 180rpx;
+  height: 240rpx;
   border-radius: 16rpx;
   background: #f3eefb;
   flex-shrink: 0;
+}
+
+.syncBadge {
+  position: absolute;
+  left: 8rpx;
+  bottom: 8rpx;
+  padding: 2rpx 10rpx;
+  border-radius: 999rpx;
+  background: rgba(43, 36, 64, 0.72);
+}
+
+.syncBadgeText {
+  font-size: 18rpx;
+  color: #ffffff;
+  white-space: nowrap;
 }
 
 .info {

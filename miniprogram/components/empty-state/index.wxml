@@ -1,5 +1,5 @@
 <view class="empty">
-  <view class="illustration" wx:if="{{illustration}}">
+  <view class="illustration illustration-{{illustration}}" wx:if="{{illustration}}">
     <view class="illustrationArt illustrationArt-{{illustration}}"></view>
   </view>
   <text class="title">{{title}}</text>

@@ -3,10 +3,20 @@
     <view class="profileRow">
       <image class="avatar" src="{{avatar}}" mode="aspectFill" binderror="handleAvatarError" />
       <view class="profileInfo">
-        <text class="name">{{nickname}}</text>
+        <view class="nameRow">
+          <text class="name">{{nickname}}</text>
+          <text class="syncTag" wx:if="{{avatarPending}}">头像未同步</text>
+        </view>
+        <view class="levelBadge" wx:if="{{whitelisted}}" catchtap="openLevelSheet">
+          <text class="levelText">Lv.{{level}} {{levelTitle}}</text>
+        </view>
         <text class="summary">{{summary}}</text>
       </view>
       <text class="profileArrow">›</text>
+    </view>
+    <view class="levelProgressRow" wx:if="{{whitelisted}}">
+      <text class="levelProgress {{levelReachedMax ? 'levelProgressMax' : ''}}">{{levelProgress}}</text>
+      <text class="levelMore" catchtap="openLevelSheet">等级说明 ›</text>
     </view>
   </view>
 
@@ -29,4 +39,28 @@
   </view>
 
   <text class="footer">愿你的每一天，都被魔法点亮</text>
+
+  <view class="sheetMask" wx:if="{{levelSheetVisible && whitelisted}}" bindtap="closeLevelSheet">
+    <view class="sheetPanel" catchtap="noop">
+      <view class="sheetHeader">
+        <text class="sheetTitle">等级成长</text>
+        <view class="sheetClose mw-icon mw-icon-close" bindtap="closeLevelSheet"></view>
+      </view>
+      <text class="sheetDesc">按衣橱内现有单品数量计算，删除单品后等级会相应调整。</text>
+      <scroll-view class="levelList" scroll-y>
+        <view
+          class="levelRow {{item.active ? 'levelRowActive' : ''}}"
+          wx:for="{{levelRows}}"
+          wx:key="key"
+        >
+          <text class="levelRowLabel">{{item.label}}</text>
+          <text class="levelRowMin">{{item.min}} 件起</text>
+        </view>
+      </scroll-view>
+      <view class="sheetFooter">
+        <text class="sheetTotal">当前衣橱 {{itemCount}} 件</text>
+        <text class="sheetProgress">{{levelProgress}}</text>
+      </view>
+    </view>
+  </view>
 </view>

@@ -1,0 +1,60 @@
+<view class="page">
+  <view class="card">
+    <text class="cardTitle">按用户 ID 添加</text>
+    <view class="searchRow">
+      <input
+        class="searchInput"
+        value="{{keyword}}"
+        maxlength="12"
+        placeholder="输入 SIK 开头加 8~9 位数字"
+        placeholder-class="placeholder"
+        bindinput="handleKeywordInput"
+        confirm-type="search"
+        bindconfirm="handleSearch"
+      />
+      <view class="searchBtn" bindtap="handleSearch">
+        <text class="searchBtnText">{{searching ? '查询中' : '查询'}}</text>
+      </view>
+    </view>
+
+    <view class="resultCard" wx:if="{{searchResult}}">
+      <view class="resultText">
+        <text class="resultId">{{searchResult.userId}}</text>
+        <text class="resultTip">{{searchResult.inWhitelist ? '该用户已在白名单' : '用户存在，可添加到白名单'}}</text>
+      </view>
+      <view class="noteRow" wx:if="{{!searchResult.inWhitelist}}">
+        <input
+          class="noteInput"
+          value="{{note}}"
+          maxlength="20"
+          placeholder="备注（选填，最多 20 字）"
+          placeholder-class="placeholder"
+          bindinput="handleNoteInput"
+        />
+        <view class="addBtn" bindtap="handleAdd">
+          <text class="addBtnText">{{adding ? '添加中' : '添加'}}</text>
+        </view>
+      </view>
+    </view>
+  </view>
+
+  <view class="listHeader">
+    <text class="listTitle">已添加白名单</text>
+    <text class="listCount">{{list.length}} 人</text>
+  </view>
+
+  <view class="list" wx:if="{{list.length > 0}}">
+    <view class="item" wx:for="{{list}}" wx:key="userId">
+      <view class="itemInfo">
+        <text class="itemId">{{item.userId}}</text>
+        <text class="itemMeta" wx:if="{{item.note}}">{{item.note}}</text>
+        <text class="itemMeta" wx:if="{{item.dateText}}">加入于 {{item.dateText}}</text>
+      </view>
+      <text class="removeText" data-id="{{item.userId}}" bindtap="handleRemove">移除</text>
+    </view>
+  </view>
+
+  <view class="empty" wx:elif="{{!loading}}">
+    <text class="emptyText">{{emptyText}}</text>
+  </view>
+</view>

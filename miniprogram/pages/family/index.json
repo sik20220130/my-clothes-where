@@ -1,6 +1,9 @@
 {
   "navigationBarTitleText": "家庭共享",
+  "enablePullDownRefresh": true,
+  "backgroundTextStyle": "dark",
   "usingComponents": {
-    "section-header": "/components/section-header/index"
+    "section-header": "/components/section-header/index",
+    "privacy-popup": "/components/privacy-popup/index"
   }
 }

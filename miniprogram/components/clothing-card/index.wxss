@@ -12,6 +12,36 @@
   transform: scale(0.99);
 }
 
+.cardSelected {
+  box-shadow: 0 0 0 4rpx #7b5bd6, 0 2rpx 12rpx rgba(123, 91, 214, 0.24);
+}
+
+.checkMark {
+  position: absolute;
+  top: 16rpx;
+  right: 16rpx;
+  width: 44rpx;
+  height: 44rpx;
+  border-radius: 999rpx;
+  background: rgba(255, 255, 255, 0.92);
+  border: 2rpx solid #c9c3d8;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+}
+
+.checkMarkOn {
+  background: linear-gradient(135deg, #7b5bd6 0%, #a189ec 100%);
+  border-color: #7b5bd6;
+}
+
+.checkIcon {
+  width: 26rpx;
+  height: 26rpx;
+  color: #ffffff;
+}
+
 .image-wrap {
   position: relative;
   width: 100%;
@@ -23,6 +53,22 @@
   width: 100%;
   height: 100%;
   display: block;
+}
+
+/* 无照片时用分类图标做占位，避免使用示例图伪装真实单品 */
+.imagePlaceholder {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #f3eefb;
+}
+
+.imagePlaceholderIcon {
+  width: 96rpx;
+  height: 96rpx;
+  opacity: 0.35;
 }
 
 .badge {

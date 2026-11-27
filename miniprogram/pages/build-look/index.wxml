@@ -30,10 +30,40 @@
           bindtap="handleSlotTap"
         >
           <image class="slotImage" wx:if="{{item.image}}" src="{{item.image}}" mode="aspectFill" />
+          <text class="slotMissing" wx:elif="{{item.missing}}">单品已删除</text>
           <view class="slotIcon mw-icon mw-icon-{{item.icon}}" wx:else></view>
+          <text class="slotCount" wx:if="{{item.count > 1}}">×{{item.count}}</text>
         </view>
         <text class="slotLabel {{activeSlot === item.key ? 'slotLabelActive' : ''}}">{{item.label}}</text>
       </view>
+    </view>
+
+    <view class="missingStrip" wx:if="{{missingItems.length}}">
+      <view class="missingItem" wx:for="{{missingItems}}" wx:key="id">
+        <view class="missingThumb">
+          <text class="missingThumbText">单品已删除</text>
+        </view>
+        <view class="missingRemove" data-id="{{item.id}}" catchtap="removeMissing">
+          <text class="missingRemoveText">移除</text>
+        </view>
+      </view>
+    </view>
+
+    <view class="accessoryStrip" wx:if="{{accessoryThumbs.length}}">
+      <view
+        class="accessoryItem"
+        wx:for="{{accessoryThumbs}}"
+        wx:key="id"
+        data-id="{{item.id}}"
+        bindtap="removeAccessory"
+      >
+        <image class="accessoryThumb" wx:if="{{item.image}}" src="{{item.image}}" mode="aspectFill" />
+        <view class="accessoryThumb accessoryThumbEmpty mw-icon mw-icon-accessory" wx:else></view>
+        <view class="accessoryRemove">
+          <view class="accessoryRemoveIcon mw-icon mw-icon-close"></view>
+        </view>
+      </view>
+      <text class="accessoryHint">点击配饰可移除</text>
     </view>
 
     <input
@@ -84,4 +114,10 @@
       <text class="saveText">保存这套搭配</text>
     </view>
   </view>
+
+  <privacy-popup
+    show="{{showPrivacy}}"
+    bind:agree="handlePrivacyAgree"
+    bind:disagree="handlePrivacyDisagree"
+  />
 </view>

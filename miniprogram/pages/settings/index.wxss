@@ -108,6 +108,14 @@
   color: #9c95b0;
 }
 
+.syncDesc {
+  color: #7b5bd6;
+}
+
+.syncDescDanger {
+  color: #f53f3f;
+}
+
 .rowArrow {
   font-size: 32rpx;
   color: #c9c3d8;

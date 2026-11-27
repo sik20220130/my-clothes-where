@@ -1,16 +1,8 @@
 const store = require('../../utils/store');
+const security = require('../../utils/security');
+const media = require('../../utils/media');
 const { CATEGORY_LIST, COLOR_OPTIONS, SEASON_LIST } = require('../../utils/category');
 const { formatYMD } = require('../../utils/date');
-
-const DEFAULT_IMAGES = {
-  top: '/assets/demo/item-1.png',
-  bottom: '/assets/demo/item-2.png',
-  dress: '/assets/demo/item-3.png',
-  outer: '/assets/demo/item-4.png',
-  shoes: '/assets/demo/item-5.png',
-  bag: '/assets/demo/item-6.png',
-  accessory: '/assets/demo/item-1.png'
-};
 
 // 新建单品按当前月份单季预选：3-5 春、6-8 夏、9-11 秋、12-2 冬
 function defaultSeason() {
@@ -29,7 +21,7 @@ Page({
     image: '',
     name: '',
     category: '',
-    colorIndex: 0,
+    colorIndex: -1,
     seasons: [DEFAULT_SEASON],
     brand: '',
     note: '',
@@ -38,7 +30,9 @@ Page({
     categories: CATEGORY_LIST.filter((item) => item.key !== 'all'),
     colorOptions: COLOR_OPTIONS,
     seasonOptions: SEASON_LIST.map((name) => ({ name, active: name === DEFAULT_SEASON })),
-    colorName: COLOR_OPTIONS[0].name,
+    colorName: '',
+    hasColor: false,
+    legacyColor: false,
     canSave: false,
     showPrivacy: false
   },
@@ -48,11 +42,13 @@ Page({
     const state = store.getState();
     // 草稿 id 只生成一次：连续点击保存时按 id 幂等，不产生重复单品
     this.draftId = `c-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    // 记录进入页面时的衣橱 id，用于返回时判断哪个是新建衣橱
+    this.knownWardrobeIds = state.wardrobes.map((cabinet) => cabinet.id);
     const editingItem = editingId ? state.items.find((item) => item.id === editingId) : null;
 
     if (editingItem) {
       const index = COLOR_OPTIONS.findIndex((color) => color.name === editingItem.color);
-      const colorIndex = index >= 0 ? index : 0;
+      const colorIndex = index >= 0 ? index : -1;
       this.editingItem = editingItem;
       wx.setNavigationBarTitle({ title: '编辑单品' });
       this.setData({
@@ -61,7 +57,10 @@ Page({
         name: editingItem.name,
         category: editingItem.category,
         colorIndex,
-        colorName: COLOR_OPTIONS[colorIndex].name,
+        colorName: editingItem.color || '',
+        // 历史颜色不在新色板内时只展示原值，不预选
+        hasColor: !!editingItem.color,
+        legacyColor: index < 0 && !!editingItem.color,
         seasons: editingItem.seasons,
         seasonOptions: SEASON_LIST.map((name) => ({
           name,
@@ -82,29 +81,86 @@ Page({
     });
   },
 
+  // 从添加衣橱页返回时刷新衣橱列表：保留已填表单与选中项，只更新衣橱数据
+  onShow() {
+    if (!this.shownOnce) {
+      this.shownOnce = true;
+      return;
+    }
+    this.refreshWardrobes();
+  },
+
+  refreshWardrobes() {
+    const state = store.getState();
+    const wardrobes = state.wardrobes;
+    // 编辑态以最新单品归属为准，原衣橱被删除时按转移后的归属回退
+    let preferred = this.data.wardrobeId;
+    if (this.editingItem) {
+      const latest = state.items.find((item) => item.id === this.editingItem.id);
+      if (latest) {
+        this.editingItem = latest;
+        preferred = latest.wardrobeId;
+      }
+    }
+
+    let wardrobeId = '';
+    if (preferred && wardrobes.some((cabinet) => cabinet.id === preferred)) {
+      wardrobeId = preferred;
+    }
+    if (!wardrobeId) {
+      // 原无衣橱：自动选中刚创建的新衣橱；没有新衣橱时回落第一个
+      const known = this.knownWardrobeIds || [];
+      const created = wardrobes.filter((cabinet) => known.indexOf(cabinet.id) < 0);
+      wardrobeId = created.length
+        ? created[created.length - 1].id
+        : wardrobes[0]
+        ? wardrobes[0].id
+        : '';
+    }
+
+    this.setData({ wardrobes, wardrobeId });
+  },
+
+  // 直接调用选图，由微信在需要授权时挂起并触发隐私弹窗
   chooseImage(event) {
-    const source = event.currentTarget.dataset.source;
+    this.pickImage(event.currentTarget.dataset.source);
+  },
+
+  // 图片区整块点击：未选图直接拉相机，已选图仅预览
+  handleImageAreaTap() {
+    if (this.data.image) {
+      wx.previewImage({ urls: [this.data.image], current: this.data.image });
+      return;
+    }
+    this.pickImage('camera');
+  },
+
+  // 已选图片文件失效时回落占位，点击可重新拍照
+  handleImageError() {
+    this.setData({ image: '' });
+  },
+
+  pickImage(source) {
     if (this.choosing) return;
     this.choosing = true;
-    const that = this;
-    wx.chooseMedia({
-      count: 1,
-      mediaType: ['image'],
-      sourceType: [source],
-      sizeType: ['compressed'],
-      success(res) {
-        that.choosing = false;
-        if (res.tempFiles && res.tempFiles.length > 0) {
-          // 选图后必须进入裁切页，不允许跳过直接上传
-          that.openCrop(res.tempFiles[0].tempFilePath);
-        }
-      },
-      fail(error) {
-        that.choosing = false;
-        console.error('[AddClothing] 获取照片失败:', error);
-        wx.showToast({ title: '未获取到照片，可手动填写保存', icon: 'none' });
+    media.chooseImage(source).then((result) => {
+      this.choosing = false;
+      if (result.status === 'needPrivacy') {
+        this.pendingSource = source;
+        this.setData({ showPrivacy: true });
+        return;
       }
+      this.applyPick(result);
     });
+  },
+
+  applyPick(result) {
+    if (result.status !== 'ok') {
+      media.notifyFailure(result, '未获取到照片，可手动填写保存');
+      return;
+    }
+    // 选图后必须进入裁切页，不允许跳过直接上传
+    this.openCrop(result.file.tempFilePath);
   },
 
   // 跳转裁切页（单品 3:4），确认后回填裁切结果
@@ -127,15 +183,22 @@ Page({
     this.setData({ showPrivacy: true });
   },
 
-  // open-type="agreePrivacyAuthorization" 点击后微信会自动放行原接口，这里只需关闭弹窗
+  // 点击同意后微信已记录授权，继续完成刚才被拦下的选图
   handlePrivacyAgree() {
-    getApp().globalData.privacyResolve = null;
     this.setData({ showPrivacy: false });
+    const source = this.pendingSource;
+    this.pendingSource = null;
+    if (!source || this.choosing) return;
+    this.choosing = true;
+    media.chooseAfterAgree(source).then((result) => {
+      this.choosing = false;
+      this.applyPick(result);
+    });
   },
 
   // 拒绝授权：原接口返回失败，降级为手动填写表单
   handlePrivacyDisagree() {
-    getApp().resolvePrivacy(false);
+    this.pendingSource = null;
     this.setData({ showPrivacy: false });
   },
 
@@ -160,8 +223,16 @@ Page({
   },
 
   selectColor(event) {
-    const colorIndex = Number(event.currentTarget.dataset.index);
-    this.setData({ colorIndex, colorName: COLOR_OPTIONS[colorIndex].name });
+    const index = Number(event.currentTarget.dataset.index);
+    // 单选且可取消：再次点击已选颜色即清空
+    const colorIndex = index === this.data.colorIndex ? -1 : index;
+    this.setData({
+      colorIndex,
+      colorName: colorIndex >= 0 ? COLOR_OPTIONS[colorIndex].name : '',
+      hasColor: colorIndex >= 0,
+      // 一旦重新选择颜色，历史颜色不再保留
+      legacyColor: false
+    });
   },
 
   toggleSeason(event) {
@@ -201,53 +272,79 @@ Page({
 
     const targetWardrobeId = wardrobeId || (wardrobes[0] ? wardrobes[0].id : '');
     if (!targetWardrobeId) {
-      wx.showToast({ title: '请选择衣橱', icon: 'none' });
+      wx.showToast({ title: '先创建一个衣橱', icon: 'none' });
       return;
     }
 
-    const color = COLOR_OPTIONS[colorIndex];
+    // 颜色选填：未选时为空；编辑历史颜色且未重新选择时保留原值
     const editingItem = this.editingItem;
+    const selectedColor = colorIndex >= 0 ? COLOR_OPTIONS[colorIndex] : null;
+    let colorName = selectedColor ? selectedColor.name : '';
+    let colorHex = selectedColor ? selectedColor.hex : '';
+    if (!selectedColor && editingItem && this.data.legacyColor) {
+      colorName = editingItem.color || '';
+      colorHex = editingItem.colorHex || '';
+    }
     // 保存未完成前展示加载动画，避免重复提交
     this.saving = true;
     wx.showLoading({ title: editingItem ? '保存中' : '添加中', mask: true });
-    store.saveImage(image).then((savedImage) => {
-      wx.hideLoading();
-      const finalImage = savedImage || DEFAULT_IMAGES[category];
-      const pending = store.isLocalImagePath(finalImage);
-      const payload = {
-        id: editingItem ? editingItem.id : this.draftId,
-        name: name.trim(),
-        category,
-        color: color.name,
-        colorHex: color.hex,
-        seasons: seasons.length > 0 ? seasons : ['四季'],
-        image: finalImage,
-        brand: brand.trim() || '未填写',
-        favorite: editingItem ? !!editingItem.favorite : false,
-        addedAt: editingItem ? editingItem.addedAt : formatYMD(),
-        wardrobeId: targetWardrobeId,
-        note: note.trim() || undefined,
-        syncState: pending ? 'pending' : 'synced'
-      };
+    // 文字先送审；命中违规中止保存，检测异常按放行处理
+    security
+      .checkTexts(
+        [
+          { key: 'name', content: name },
+          { key: 'brand', content: brand },
+          { key: 'note', content: note }
+        ],
+        3
+      )
+      .then((result) => {
+        if (result.risky.length) {
+          wx.hideLoading();
+          this.saving = false;
+          wx.showToast({ title: security.BLOCKED_TIP, icon: 'none' });
+          return;
+        }
+        store.saveImage(image).then((savedImage) => {
+          wx.hideLoading();
+          const finalImage = savedImage || '';
+          const pending = store.isLocalImagePath(finalImage);
+          const payload = {
+            id: editingItem ? editingItem.id : this.draftId,
+            name: name.trim(),
+            category,
+            color: colorName,
+            colorHex,
+            // 季节可全部取消：不填即表示不限季节
+            seasons,
+            image: finalImage,
+            brand: brand.trim(),
+            favorite: editingItem ? !!editingItem.favorite : false,
+            addedAt: editingItem ? editingItem.addedAt : formatYMD(),
+            wardrobeId: targetWardrobeId,
+            note: note.trim() || undefined,
+            syncState: pending ? 'pending' : 'synced'
+          };
 
-      if (editingItem) {
-        store.updateItem(payload);
-      } else {
-        store.addItem(payload);
-      }
-      if (pending) {
-        wx.showToast({ title: '已保存到本机，稍后自动同步', icon: 'none' });
-      } else if (editingItem) {
-        wx.showToast({ title: '修改已保存', icon: 'success', duration: 800 });
-      } else {
-        wx.showToast({ title: '已加入衣橱', icon: 'success', duration: 800 });
-      }
-      setTimeout(() => wx.navigateBack(), 800);
-    }).catch((error) => {
-      console.error('[AddClothing] 保存失败:', error);
-      wx.hideLoading();
-      this.saving = false;
-      wx.showToast({ title: '保存失败，请重试', icon: 'none' });
-    });
+          if (editingItem) {
+            store.updateItem(payload);
+          } else {
+            store.addItem(payload);
+          }
+          if (pending) {
+            wx.showToast({ title: '已保存到本机，稍后自动同步', icon: 'none' });
+          } else if (editingItem) {
+            wx.showToast({ title: '修改已保存', icon: 'success', duration: 800 });
+          } else {
+            wx.showToast({ title: '已加入衣橱', icon: 'success', duration: 800 });
+          }
+          setTimeout(() => wx.navigateBack(), 800);
+        }).catch((error) => {
+          console.error('[AddClothing] 保存失败:', error);
+          wx.hideLoading();
+          this.saving = false;
+          wx.showToast({ title: '保存失败，请重试', icon: 'none' });
+        });
+      });
   }
 });

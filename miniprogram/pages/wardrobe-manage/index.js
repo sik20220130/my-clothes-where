@@ -30,6 +30,16 @@ Page({
     wx.navigateTo({ url: '/pages/add-wardrobe/index' });
   },
 
+  // 封面文件失效（如违规被移除）时回落默认封面
+  handleCoverError(event) {
+    const id = event.currentTarget.dataset.id;
+    this.setData({
+      wardrobes: this.data.wardrobes.map((cabinet) =>
+        cabinet.id === id ? Object.assign({}, cabinet, { cover: '' }) : cabinet
+      )
+    });
+  },
+
   goEdit(event) {
     const { id } = event.currentTarget.dataset;
     wx.navigateTo({ url: `/pages/add-wardrobe/index?id=${id}` });

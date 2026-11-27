@@ -1,60 +1,110 @@
 <view class="page">
-  <view class="hero">
-    <text class="heroTitle">一家人的共享衣橱</text>
-    <text class="heroDesc">互相看看今天穿什么，也能一起整理收纳</text>
-    <view class="codeRow">
-      <view>
-        <text class="codeLabel">家庭邀请码</text>
-        <text class="codeValue">{{inviteCode}}</text>
+  <view class="loadingWrap" wx:if="{{loading}}">
+    <text class="loadingText">加载中…</text>
+  </view>
+
+  <block wx:elif="{{!family}}">
+    <view class="hero">
+      <text class="heroTitle">一家人的共享衣橱</text>
+      <text class="heroDesc">互相看看今天穿什么，也能一起整理收纳</text>
+    </view>
+
+    <view class="startCard">
+      <text class="startTitle">还没有家庭</text>
+      <text class="startDesc">创建一个家庭邀请家人加入，或输入家人发来的邀请码</text>
+      <view class="primaryBtn" bindtap="handleCreate">
+        <text class="primaryText">创建家庭</text>
       </view>
-      <view class="copyBtn" bindtap="handleCopy">
-        <text class="copyText">复制</text>
+      <view class="ghostBtn" bindtap="handleJoin">
+        <text class="ghostText">输入邀请码加入</text>
       </view>
     </view>
-  </view>
 
-  <view class="section">
-    <section-header title="家庭成员" subtitle="{{members.length}} 位" />
-    <view class="membersCard">
-      <view class="member" wx:for="{{members}}" wx:key="id">
-        <image class="memberAvatar" src="{{item.avatar}}" mode="aspectFill" />
-        <text class="memberName">{{item.name}}</text>
-        <text class="memberRole">{{item.role}}</text>
-        <text
-          class="memberRemove"
-          wx:if="{{index > 0}}"
-          data-id="{{item.id}}"
-          data-name="{{item.name}}"
-          bindtap="handleRemove"
-        >移除</text>
+    <view class="noteCard">
+      <text class="noteTitle">家庭共享说明</text>
+      <text class="noteText">家庭最多 6 人。管理员可以指定哪些衣橱对家人可见，家人能看到并一起整理共享的衣橱与搭配；个人资料与衣橱等级只属于你自己。</text>
+    </view>
+  </block>
+
+  <block wx:else>
+    <view class="hero">
+      <text class="heroTitle">{{family.name}}</text>
+      <text class="heroDesc">{{members.length}} / {{family.maxMembers}} 位成员 · 一起整理衣橱</text>
+      <view class="codeRow" wx:if="{{isOwner}}">
+        <view>
+          <text class="codeLabel">家庭邀请码</text>
+          <text class="codeValue" user-select="{{true}}">{{family.inviteCode || '------'}}</text>
+        </view>
+        <view class="copyBtn" bindtap="handleCopy">
+          <text class="copyText">复制</text>
+        </view>
+      </view>
+      <text class="codeTip" wx:if="{{isOwner}}">邀请码 24 小时内有效，失效后可重新生成</text>
+    </view>
+
+    <view class="section">
+      <section-header title="家庭成员" subtitle="{{members.length}} 位" />
+      <view class="membersCard">
+        <view class="member" wx:for="{{members}}" wx:key="openid">
+          <image class="memberAvatar" src="{{item.avatar}}" mode="aspectFill" data-openid="{{item.openid}}" binderror="handleAvatarError" />
+          <text class="memberName">{{item.nickname}}<text class="memberSelf" wx:if="{{item.isSelf}}">（我）</text></text>
+          <text class="memberRole">{{item.roleText}}</text>
+          <text
+            class="memberRemove"
+            wx:if="{{isOwner && !item.isSelf}}"
+            data-openid="{{item.openid}}"
+            data-name="{{item.nickname}}"
+            bindtap="handleRemove"
+          >移除</text>
+        </view>
+        <view class="member memberAdd" wx:if="{{isOwner && members.length < family.maxMembers}}">
+          <button class="shareBtn" open-type="share">
+            <view class="memberAddIcon">+</view>
+          </button>
+          <text class="memberRole">邀请</text>
+        </view>
       </view>
     </view>
-  </view>
 
-  <view class="section">
-    <section-header title="共享衣橱" subtitle="{{sharedCount}} 个已开启" />
-    <view class="cabinetCard" wx:for="{{wardrobes}}" wx:key="id">
-      <image class="cabinetCover" src="{{item.cover}}" mode="aspectFill" />
-      <view class="cabinetInfo">
-        <text class="cabinetName">{{item.name}}</text>
-        <text class="cabinetMeta">{{item.location}} · {{item.count}} 件</text>
+    <view class="section">
+      <section-header title="共享衣橱" subtitle="{{sharedCount}} 个已共享" />
+      <view class="cabinetCard" wx:for="{{wardrobes}}" wx:key="id">
+        <image class="cabinetCover" src="{{item.cover}}" mode="aspectFill" data-id="{{item.id}}" binderror="handleCoverError" />
+        <view class="cabinetInfo">
+          <text class="cabinetName">{{item.name}}</text>
+          <text class="cabinetMeta">{{item.location ? item.location + ' · ' : ''}}{{item.count}} 件</text>
+        </view>
+        <block wx:if="{{isOwner}}">
+          <view
+            class="switchTrack {{item.isShared ? 'switchOn' : ''}}"
+            data-id="{{item.id}}"
+            bindtap="toggleShare"
+          >
+            <view class="switchDot"></view>
+          </view>
+        </block>
+        <text class="cabinetState" wx:else>{{item.isShared ? '共享中' : '未共享'}}</text>
       </view>
-      <view
-        class="switchTrack {{item.isShared ? 'switchOn' : ''}}"
-        data-id="{{item.id}}"
-        bindtap="toggleShare"
-      >
-        <view class="switchDot"></view>
+      <view class="emptyInline" wx:if="{{!wardrobes.length}}">
+        <text class="emptyInlineText">还没有衣橱，先去衣橱管理创建一个吧</text>
       </view>
     </view>
-  </view>
 
-  <view class="noteCard">
-    <text class="noteTitle">家庭协作说明</text>
-    <text class="noteText">当前 Demo 使用本地数据模拟家庭共享，邀请与移除成员会保存在本机。接入微信云开发后，家人通过邀请码加入同一家庭，衣橱与单品将实时同步，支持多端查看与协作整理。</text>
-  </view>
+    <view class="inviteBtn" wx:if="{{isOwner}}" bindtap="handleRefreshInvite">
+      <text class="inviteText">刷新邀请码</text>
+    </view>
 
-  <view class="inviteBtn" bindtap="handleInvite">
-    <text class="inviteText">邀请家人加入</text>
-  </view>
+    <view class="dangerRow" wx:if="{{isOwner}}">
+      <text class="dangerText" bindtap="handleDissolve">解散家庭</text>
+    </view>
+    <view class="dangerRow" wx:else>
+      <text class="dangerText" bindtap="handleLeave">退出家庭</text>
+    </view>
+  </block>
+
+  <privacy-popup
+    show="{{showPrivacy}}"
+    bind:agree="handlePrivacyAgree"
+    bind:disagree="handlePrivacyDisagree"
+  />
 </view>

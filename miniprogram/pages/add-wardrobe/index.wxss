@@ -21,8 +21,10 @@
 }
 
 .imagePicker {
-  width: 100%;
-  height: 340rpx;
+  position: relative;
+  width: 336rpx;
+  height: 448rpx;
+  margin: 0 auto;
   border-radius: 16rpx;
   background: #f7f4fc;
   border: 2rpx dashed #ede8f7;
@@ -30,6 +32,23 @@
   display: flex;
   align-items: center;
   justify-content: center;
+}
+
+.coverOverlay {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  padding: 12rpx 0;
+  background: rgba(43, 36, 64, 0.5);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.coverOverlayText {
+  font-size: 22rpx;
+  color: #ffffff;
 }
 
 .imagePreview {

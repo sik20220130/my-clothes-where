@@ -1,4 +1,6 @@
 const store = require('../../utils/store');
+const security = require('../../utils/security');
+const media = require('../../utils/media');
 
 const DEFAULT_AVATAR = '/assets/avatar/default.png';
 const NICKNAME_MAX = 10;
@@ -59,28 +61,32 @@ Page({
     }
   },
 
+  // 直接调用选图，由微信在需要授权时挂起并触发隐私弹窗
   chooseFromAlbum() {
     this.setData({ showAvatarMenu: false });
+    this.pickAvatar();
+  },
+
+  pickAvatar() {
     if (this.choosing) return;
     this.choosing = true;
-    const that = this;
-    wx.chooseMedia({
-      count: 1,
-      mediaType: ['image'],
-      sourceType: ['album'],
-      sizeType: ['compressed'],
-      success(res) {
-        that.choosing = false;
-        if (res.tempFiles && res.tempFiles.length > 0) {
-          that.openCrop(res.tempFiles[0].tempFilePath);
-        }
-      },
-      fail(error) {
-        that.choosing = false;
-        console.error('[ProfileEdit] 选择头像失败:', error);
-        wx.showToast({ title: '未授权相册', icon: 'none' });
+    media.chooseImage('album').then((result) => {
+      this.choosing = false;
+      if (result.status === 'needPrivacy') {
+        this.pendingSource = 'album';
+        this.setData({ showPrivacy: true });
+        return;
       }
+      this.applyPick(result);
     });
+  },
+
+  applyPick(result) {
+    if (result.status !== 'ok') {
+      media.notifyFailure(result, '未授权相册');
+      return;
+    }
+    this.openCrop(result.file.tempFilePath);
   },
 
   // 跳转裁切页（头像 1:1），确认后回填裁切结果
@@ -116,30 +122,39 @@ Page({
     }
     this.saving = true;
     const avatar = this.data.avatar;
-    // 内置资源与云端文件无需上传，仅临时本地图片需要压缩上传
-    const needUpload = store.isLocalImagePath(avatar) && avatar.indexOf('/assets/') !== 0;
     wx.showLoading({ title: '保存中', mask: true });
-    const task = needUpload ? store.saveImage(avatar) : Promise.resolve(avatar);
-    task
-      .then((savedAvatar) => {
+    // 昵称先送审；命中违规中止保存，检测异常按放行处理
+    security.checkTexts([{ key: 'nickname', content: nickname }], 1).then((result) => {
+      if (result.risky.length) {
         wx.hideLoading();
         this.saving = false;
-        const finalAvatar = savedAvatar || avatar;
-        store.setProfile(nickname, finalAvatar);
-        const pending = store.isLocalImagePath(finalAvatar) && finalAvatar.indexOf('/assets/') !== 0;
-        if (pending) {
-          wx.showToast({ title: '已保存，头像未同步', icon: 'none', duration: 1600 });
-        } else {
-          wx.showToast({ title: '已保存', icon: 'success', duration: 800 });
-        }
-        setTimeout(() => wx.navigateBack(), pending ? 1200 : 800);
-      })
-      .catch((error) => {
-        console.error('[ProfileEdit] 保存失败:', error);
-        wx.hideLoading();
-        this.saving = false;
-        wx.showToast({ title: '保存失败，请重试', icon: 'none' });
-      });
+        wx.showToast({ title: security.BLOCKED_TIP, icon: 'none' });
+        return;
+      }
+      // 内置资源与云端文件无需上传，仅临时本地图片需要压缩上传
+      const needUpload = store.isLocalImagePath(avatar) && avatar.indexOf('/assets/') !== 0;
+      const task = needUpload ? store.saveImage(avatar) : Promise.resolve(avatar);
+      task
+        .then((savedAvatar) => {
+          wx.hideLoading();
+          this.saving = false;
+          const finalAvatar = savedAvatar || avatar;
+          store.setProfile(nickname, finalAvatar);
+          const pending = store.isLocalImagePath(finalAvatar) && finalAvatar.indexOf('/assets/') !== 0;
+          if (pending) {
+            wx.showToast({ title: '已保存，头像未同步', icon: 'none', duration: 1600 });
+          } else {
+            wx.showToast({ title: '已保存', icon: 'success', duration: 800 });
+          }
+          setTimeout(() => wx.navigateBack(), pending ? 1200 : 800);
+        })
+        .catch((error) => {
+          console.error('[ProfileEdit] 保存失败:', error);
+          wx.hideLoading();
+          this.saving = false;
+          wx.showToast({ title: '保存失败，请重试', icon: 'none' });
+        });
+    });
   },
 
   // 由 app.js 的隐私授权监听调用
@@ -147,14 +162,22 @@ Page({
     this.setData({ showPrivacy: true });
   },
 
+  // 点击同意后微信已记录授权，继续完成刚才被拦下的选图
   handlePrivacyAgree() {
-    getApp().globalData.privacyResolve = null;
     this.setData({ showPrivacy: false });
+    const source = this.pendingSource;
+    this.pendingSource = null;
+    if (!source || this.choosing) return;
+    this.choosing = true;
+    media.chooseAfterAgree(source).then((result) => {
+      this.choosing = false;
+      this.applyPick(result);
+    });
   },
 
   // 拒绝授权：不阻断昵称编辑与保存，头像保持原值
   handlePrivacyDisagree() {
-    getApp().resolvePrivacy(false);
+    this.pendingSource = null;
     this.setData({ showPrivacy: false });
   }
 });

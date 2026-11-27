@@ -1,8 +1,8 @@
 <view class="page">
   <view class="block">
     <text class="fieldLabel">单品照片</text>
-    <view class="imagePicker">
-      <image class="imagePreview" wx:if="{{image}}" src="{{image}}" mode="aspectFill" />
+    <view class="imagePicker" bindtap="handleImageAreaTap">
+      <image class="imagePreview" wx:if="{{image}}" src="{{image}}" mode="aspectFill" binderror="handleImageError" />
       <view class="imageEmpty" wx:else>
         <view class="imageEmptyIcon">
           <view class="imageEmptyGlyph mw-icon mw-icon-camera"></view>
@@ -66,7 +66,8 @@
 
   <view class="block">
     <text class="fieldLabel">颜色</text>
-    <view class="colorRow">
+    <text class="colorHint">选填，再点选中的颜色可取消</text>
+    <view class="colorGrid">
       <view
         class="colorItem {{colorIndex === index ? 'colorItemActive' : ''}}"
         wx:for="{{colorOptions}}"
@@ -74,10 +75,11 @@
         data-index="{{index}}"
         bindtap="selectColor"
       >
-        <view class="colorDot" style="background-color: {{item.hex}}"></view>
+        <view class="colorDot" style="background: {{item.hex}}"></view>
+        <text class="colorItemName {{colorIndex === index ? 'colorItemNameActive' : ''}}">{{item.name}}</text>
       </view>
     </view>
-    <text class="colorName">已选：{{colorName}}</text>
+    <text class="colorSelected" wx:if="{{hasColor}}">已选：{{colorName}}</text>
   </view>
 
   <view class="block">

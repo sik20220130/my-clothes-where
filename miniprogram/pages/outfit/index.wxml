@@ -4,6 +4,11 @@
     <text class="looksMore" catchtap="goBuildLook">去搭配 ›</text>
   </view>
 
+  <view class="syncBanner" wx:if="{{syncFailed && whitelisted}}" bindtap="handleRetrySync">
+    <view class="syncBannerIcon mw-icon mw-icon-refresh"></view>
+    <text class="syncBannerText">{{syncing ? '正在同步，请稍候' : '部分内容尚未同步，点击重试'}}</text>
+  </view>
+
   <view class="grid" wx:if="{{lookCards.length > 0}}">
     <view class="gridItem" wx:for="{{lookCards}}" wx:key="id">
       <look-card

@@ -13,53 +13,8 @@
   >
     <swiper-item wx:for="{{cards}}" wx:key="page">
       <view class="card">
-        <view class="mock">
-          <block wx:if="{{item.type === 'home'}}">
-            <view class="mockStats">
-              <view class="mockStat"></view>
-              <view class="mockStat"></view>
-              <view class="mockStat"></view>
-            </view>
-            <view class="mockWide"></view>
-            <view class="mockLine"></view>
-            <view class="mockLine mockLineShort"></view>
-          </block>
-          <block wx:elif="{{item.type === 'wardrobe'}}">
-            <view class="mockSearch"></view>
-            <view class="mockGrid">
-              <view class="mockTile"></view>
-              <view class="mockTile"></view>
-              <view class="mockTile"></view>
-              <view class="mockTile"></view>
-              <view class="mockTile"></view>
-              <view class="mockTile"></view>
-            </view>
-          </block>
-          <block wx:elif="{{item.type === 'add'}}">
-            <view class="mockAdd">
-              <view class="mockPhoto"></view>
-              <view class="mockForm">
-                <view class="mockLine"></view>
-                <view class="mockLine mockLineShort"></view>
-                <view class="mockChips">
-                  <view class="mockChip"></view>
-                  <view class="mockChip"></view>
-                  <view class="mockChip"></view>
-                </view>
-              </view>
-            </view>
-          </block>
-          <block wx:else>
-            <view class="mockLook">
-              <view class="mockSlot"></view>
-              <view class="mockSlot"></view>
-              <view class="mockSlot"></view>
-              <view class="mockSlot"></view>
-              <view class="mockSlot"></view>
-            </view>
-            <view class="mockLine"></view>
-            <view class="mockLine mockLineShort"></view>
-          </block>
+        <view class="shot">
+          <image class="shotImage" src="/assets/onboarding/{{item.shot}}" mode="aspectFill" />
         </view>
 
         <view class="cardBody">

@@ -1,11 +1,14 @@
 <view class="page">
   <view class="block">
-    <text class="fieldLabel">衣橱照片</text>
+    <text class="fieldLabel">衣橱封面</text>
     <view class="imagePicker">
       <image class="imagePreview" wx:if="{{cover}}" src="{{cover}}" mode="aspectFill" />
       <view class="imageDefault" wx:else>
         <view class="imageDefaultIcon mw-icon mw-icon-hanger"></view>
-        <text class="imageDefaultText">未选择封面，将使用默认封面</text>
+        <text class="imageDefaultText">不设置时，会使用默认封面</text>
+      </view>
+      <view class="coverOverlay" wx:if="{{cover}}" data-source="album" bindtap="chooseImage">
+        <text class="coverOverlayText">更换封面</text>
       </view>
     </view>
     <view class="photoActions">
