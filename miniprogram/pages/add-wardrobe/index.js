@@ -16,6 +16,8 @@ Page({
   onLoad(options) {
     // 草稿 id 只生成一次：连续点击保存时按 id 幂等，不产生重复衣橱
     this.draftId = `w-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    // 记录进入页面时的视图：家庭视图新建的衣橱直接共享给家人
+    this.familyView = store.getActiveZone() === 'family' && store.hasFamily();
     const id = options && options.id;
     if (!id) return;
     const cabinet = store.getCabinet(id);
@@ -161,8 +163,14 @@ Page({
           if (pending) {
             wx.showToast({ title: '已保存，封面未同步', icon: 'none', duration: 1600 });
           } else {
+            let tip = '衣橱已添加';
+            if (isEdit) {
+              tip = '衣橱已更新';
+            } else if (this.familyView) {
+              tip = '已共享给家人';
+            }
             wx.showToast({
-              title: isEdit ? '衣橱已更新' : '衣橱已添加',
+              title: tip,
               icon: 'success',
               duration: 800
             });

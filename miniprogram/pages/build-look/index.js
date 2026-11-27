@@ -19,11 +19,17 @@ Page({
     pickerItems: [],
     saveDisabled: true,
     saving: false,
-    showPrivacy: false
+    showPrivacy: false,
+    // 搭配归属三选一：加入家庭后可选，默认与当前视图一致
+    hasFamily: false,
+    scope: 'personal',
+    scopeLocked: false
   },
 
   onLoad(options) {
-    this.items = store.getSortedItems();
+    const state = store.getState();
+    // 选品范围 = 本人个人单品 + 家庭共享单品，允许混合引用
+    this.items = store.getLookPickerItems();
     // 每个槽位存单品 id 数组：单选槽最多 1 件，配饰槽最多 3 件
     this.selected = {};
     // 已删除单品默认保留占位，用户主动移除才会清掉
@@ -31,6 +37,24 @@ Page({
     // 草稿 id 只生成一次：连续点击保存时按 id 幂等，不产生重复搭配
     this.draftId = `look-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
     const editingLook = options && options.id ? store.getLook(options.id) : null;
+    let scope = 'personal';
+    if (editingLook) {
+      scope =
+        editingLook.scope === 'both'
+          ? 'both'
+          : editingLook.scope === 'family' || (!editingLook.scope && editingLook._zone === 'family')
+          ? 'family'
+          : 'personal';
+    } else if (state.activeZone === 'family' && state.hasFamily === true) {
+      // 当前视图默认值：家庭视图默认家庭搭配，我的衣橱默认个人搭配
+      scope = 'family';
+    }
+    this.setData({
+      hasFamily: state.hasFamily === true,
+      scope,
+      // 非创建者编辑他人家庭搭配时，归属只读
+      scopeLocked: editingLook ? !store.canChangeLookScope(editingLook) : false
+    });
     if (editingLook) {
       this.editingLook = editingLook;
       wx.setNavigationBarTitle({ title: '编辑搭配' });
@@ -194,6 +218,16 @@ Page({
     this.setData({ lookName: event.detail.value });
   },
 
+  // 归属选择：非创建者编辑他人家庭搭配时只读
+  selectScope(event) {
+    if (!this.data.hasFamily) return;
+    if (this.data.scopeLocked) {
+      wx.showToast({ title: '仅创建者与管理员可修改归属', icon: 'none' });
+      return;
+    }
+    this.setData({ scope: event.currentTarget.dataset.scope });
+  },
+
   // 添加/更换封面：拍照或相册 → 4:5 裁切 → 回填
   // 直接调用选图，由微信在需要授权时挂起并触发隐私弹窗
   chooseCover() {
@@ -292,6 +326,15 @@ Page({
       if (itemIds.indexOf(id) < 0) itemIds.push(id);
     });
     const cover = this.data.cover;
+    const scope = this.data.hasFamily ? this.data.scope : 'personal';
+    // 个人搭配只存在本人数据中，不能引用家庭共享单品
+    if (
+      scope === 'personal' &&
+      selectedItems.some((item) => store.getRecordZone('items', item.id) === 'family')
+    ) {
+      wx.showToast({ title: '个人搭配只能选择你自己的单品', icon: 'none' });
+      return;
+    }
 
     // 校验通过后立即锁定按钮并展示加载动画，避免网络慢时连续点击重复写入
     this.setData({ saving: true });
@@ -309,7 +352,7 @@ Page({
       const finalize = (finalCover) => {
         wx.hideLoading();
         if (this.editingLook) {
-          store.updateLook({ id: this.editingLook.id, name, itemIds, cover: finalCover });
+          store.updateLook({ id: this.editingLook.id, name, itemIds, cover: finalCover, scope });
           wx.showToast({ title: '搭配已更新', icon: 'success', duration: 800 });
         } else {
           store.addLook({
@@ -317,6 +360,7 @@ Page({
             name,
             itemIds,
             cover: finalCover,
+            scope,
             createdAt: formatYMD()
           });
           wx.showToast({ title: '搭配已保存', icon: 'success', duration: 800 });

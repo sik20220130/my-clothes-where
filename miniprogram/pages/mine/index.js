@@ -49,15 +49,16 @@ Page({
 
   onShow() {
     this.loadAccess();
-    const state = store.getState();
-    const profile = state.profile || {};
-    const itemCount = (state.items || []).length;
+    // 我的页始终按个人口径统计，不随全局视图切换
+    const overview = store.getPersonalOverview();
+    const profile = overview.profile || {};
+    const itemCount = overview.itemCount;
     const info = getLevel(itemCount);
     this.setData({
       avatar: profile.avatar || AVATAR,
       nickname: profile.nickname || '衣橱主人',
       avatarPending: profile.syncState === 'pending',
-      summary: `${itemCount} 件单品 · ${state.looks.length} 套搭配`,
+      summary: `${itemCount} 件单品 · ${overview.lookCount} 套搭配`,
       level: info.level,
       levelTitle: info.title,
       itemCount,
@@ -70,7 +71,7 @@ Page({
         active: row.level === info.level
       }))
     });
-    this.notifyLevelUp(info);
+    this.notifyLevelUp(info, overview.levelNotified);
   },
 
   // 白名单状态：先用缓存渲染，异步刷新后更新入口
@@ -85,10 +86,10 @@ Page({
   },
 
   // 升级轻提示：同一等级只提示一次，Lv1 作为初始等级不提示
-  notifyLevelUp(info) {
+  notifyLevelUp(info, notified) {
     if (!this.data.whitelisted) return;
     if (info.level <= 1) return;
-    if (info.level <= (Number(store.getState().levelNotified) || 0)) return;
+    if (info.level <= (Number(notified) || 0)) return;
     store.markLevelNotified(info.level);
     wx.showToast({
       title: `升级到 Lv.${info.level} ${info.title}`,

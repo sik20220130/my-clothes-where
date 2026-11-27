@@ -24,7 +24,9 @@ Page({
     lookCards: [],
     isEmpty: true,
     loading: true,
-    skeletonList: SKELETON_LIST
+    skeletonList: SKELETON_LIST,
+    hasFamily: false,
+    activeZone: 'personal'
   },
 
   onLoad() {
@@ -84,7 +86,8 @@ Page({
       this.cloudSettled = true;
     }
     const state = store.getState();
-    const items = store.getSortedItems();
+    // 封面解析覆盖两区，家庭搭配引用本人个人单品时也能取到图
+    const items = store.getLookPickerItems();
     // 首页只展示已标记喜欢的搭配
     const lookCards = store
       .getSortedLooks()
@@ -104,8 +107,18 @@ Page({
       wardrobeCount: state.wardrobes.length,
       lookCards,
       isEmpty: state.items.length === 0 && state.looks.length === 0,
+      hasFamily: state.hasFamily === true,
+      activeZone: state.activeZone || 'personal',
       loading: !this.cloudSettled
     });
+  },
+
+  // 首页与衣橱页共用全局视图，切换后全站同步
+  switchZone(event) {
+    const zone = event.currentTarget.dataset.zone;
+    if (!this.data.hasFamily || zone === this.data.activeZone) return;
+    store.setActiveZone(zone);
+    this.refresh();
   },
 
   handleQuickEntry(event) {

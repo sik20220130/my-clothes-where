@@ -14,12 +14,15 @@ const { wardrobes: sampleWardrobes } = require('../data/wardrobes');
 const CLOUD_ENV = 'cloud1-d5ghmekgecd229e76';
 const COLLECTION = 'wardrobe_data';
 const STORAGE_KEY = 'magic_wardrobe_data_v2';
+const FAMILY_STORAGE_KEY = 'magic_wardrobe_family_v2';
+const ZONE_KEY = 'magic_wardrobe_zone_v2';
+const ZONE_MIGRATED_KEY = 'magic_wardrobe_zone_migrated_v1';
 const UPLOAD_CONCURRENCY = 5;
 // 上传台账：fileID → 上传时间，用于核对引用并回收孤儿云文件
 const UPLOAD_LEDGER_KEY = 'magic_wardrobe_uploads_v1';
 const ORPHAN_GRACE_MS = 10 * 60 * 1000;
-// 同步重试元数据：只存本机，不上传云端
-const SYNC_META_KEY = 'wardrobe_sync_meta';
+// 同步重试元数据：只存本机，不上传云端；个人区与家庭区各自独立
+const SYNC_META_KEYS = { personal: 'wardrobe_sync_meta', family: 'wardrobe_sync_meta_family' };
 const RETRY_DELAYS = [2000, 10000, 30000];
 const MAX_SYNC_RETRY = 3;
 const PUSH_TIMEOUT = 15000;
@@ -31,16 +34,27 @@ const MAX_FILE_FAILS = 3;
 // 单次批量操作上限
 const BATCH_MAX = 200;
 const FAMILY_FUNCTION = 'family';
+const ZONE_PERSONAL = 'personal';
+const ZONE_FAMILY = 'family';
 
-let cache = null;
+// 双区数据：personal = 我的衣橱，family = 家庭衣橱；activeZone 决定当前视图
+let zones = { personal: null, family: null };
+let zonesHydrated = false;
+let activeZone = ZONE_PERSONAL;
+// 两区各自的云端文档 id（家庭文档由云函数定位，不在此保存）
+let zoneDocId = { personal: '', family: '' };
+// 两区各自串行写入与重试，互不影响
+let zoneChains = { personal: Promise.resolve(), family: Promise.resolve() };
+let zoneRetryTimers = { personal: null, family: null };
 let database = null;
-let docId = '';
 let cloudState = 'idle'; // idle | ready | disabled
 let initPromise = null;
 // 初始化执行中：此阶段云能力已就绪，家庭云函数不能再等待 initPromise，否则会递归
 let initializing = false;
-let writeChain = Promise.resolve();
-let retryTimer = null;
+// 当前用户 openid：来自个人文档或家庭成员信息，用于判断衣橱归属
+let selfOpenid = '';
+// 成员端被取消共享/删除的衣橱提示队列
+let unsharedNotices = [];
 
 // 图片上传队列（并发上限 5）
 let uploadActive = 0;
@@ -112,6 +126,8 @@ function normalizeRecord(raw) {
 function normalizeWardrobe(raw) {
   const cabinet = normalizeRecord(raw);
   cabinet.isShared = cabinet.isShared === true;
+  // 家庭衣橱创建者：缺失时由云函数按家庭所有者兜底
+  cabinet.ownerOpenid = typeof cabinet.ownerOpenid === 'string' ? cabinet.ownerOpenid : '';
   // 封面规格版本：缺失或异常视为 1（旧的 15:8 横图），完成 3:4 重裁后写 2
   cabinet.coverVersion = Number(cabinet.coverVersion) === 2 ? 2 : 1;
   cabinet.syncState =
@@ -119,29 +135,35 @@ function normalizeWardrobe(raw) {
   return cabinet;
 }
 
-// 取需要重裁为 3:4 的历史衣橱：有远端封面且版本低于 2
+// 取需要重裁为 3:4 的历史衣橱：两区都要检查，家庭衣橱同样适用
 function getWardrobesNeedingCoverResize() {
-  const state = getData();
-  const wardrobes = (state && state.wardrobes) || [];
-  return wardrobes.filter(
-    (cabinet) =>
-      cabinet.cover &&
-      cabinet.coverVersion !== 2 &&
-      !isLocalImagePath(cabinet.cover) &&
-      cabinet.cover.indexOf('cloud://') === 0
-  );
+  ensureZones();
+  const list = [];
+  [ZONE_PERSONAL, ZONE_FAMILY].forEach((zone) => {
+    ((zones[zone] && zones[zone].wardrobes) || []).forEach((cabinet) => {
+      if (
+        cabinet.cover &&
+        cabinet.coverVersion !== 2 &&
+        !isLocalImagePath(cabinet.cover) &&
+        cabinet.cover.indexOf('cloud://') === 0
+      ) {
+        list.push(cabinet);
+      }
+    });
+  });
+  return list;
 }
 
 // 写回重裁后的封面：写前校验封面未被用户更换，避免覆盖新图
 function applyWardrobeCoverResize(id, originCover, nextCover) {
-  const state = getData();
-  if (!state) return false;
-  const cabinet = state.wardrobes.find((current) => current.id === id);
+  const zone = findRecordZone('wardrobes', id);
+  if (!zone) return false;
+  const cabinet = zones[zone].wardrobes.find((current) => current.id === id);
   if (!cabinet || cabinet.cover !== originCover) return false;
   cabinet.cover = nextCover;
   cabinet.coverVersion = 2;
   cabinet.updatedAt = Date.now();
-  persist();
+  persistZone(zone);
   return true;
 }
 
@@ -150,6 +172,12 @@ function normalizeLook(raw) {
   const look = normalizeRecord(raw);
   look.favorite = look.favorite === true;
   look.cover = typeof look.cover === 'string' ? look.cover : '';
+  // 搭配归属：personal 仅本人可见；family 家庭可见；both 两处都显示；缺失按所在数据区兜底
+  look.scope =
+    look.scope === 'family' || look.scope === 'both' || look.scope === 'personal'
+      ? look.scope
+      : '';
+  look.createdBy = typeof look.createdBy === 'string' ? look.createdBy : '';
   look.syncState = look.syncState === 'pending' ? 'pending' : 'synced';
   return look;
 }
@@ -175,6 +203,10 @@ function normalizeState(raw) {
     wardrobes: Array.isArray(source.wardrobes) ? source.wardrobes.map(normalizeWardrobe) : [],
     looks: Array.isArray(source.looks) ? source.looks.map(normalizeLook) : [],
     lookFavorites: Array.isArray(source.lookFavorites) ? source.lookFavorites : [],
+    // 个人喜欢集合：可包含家庭共享单品 id，仅本人可见
+    itemFavorites: Array.isArray(source.itemFavorites)
+      ? source.itemFavorites.filter((id) => typeof id === 'string' && id)
+      : [],
     members: Array.isArray(source.members) ? source.members.map(normalizeRecord) : [],
     profile: normalizeProfile(source.profile),
     demoLoaded: source.demoLoaded === true,
@@ -191,9 +223,13 @@ function normalizeState(raw) {
   };
 }
 
-function loadLocal() {
+function zoneStorageKey(zone) {
+  return zone === ZONE_FAMILY ? FAMILY_STORAGE_KEY : STORAGE_KEY;
+}
+
+function loadZoneLocal(zone) {
   try {
-    const cached = wx.getStorageSync(STORAGE_KEY);
+    const cached = wx.getStorageSync(zoneStorageKey(zone));
     if (cached) {
       return normalizeState(cached);
     }
@@ -203,41 +239,326 @@ function loadLocal() {
   return null;
 }
 
-function saveLocal() {
+function saveZone(zone) {
+  const data = getZoneData(zone);
   try {
-    wx.setStorageSync(STORAGE_KEY, {
-      items: cache.items,
-      wardrobes: cache.wardrobes,
-      looks: cache.looks,
-      lookFavorites: cache.lookFavorites,
-      members: cache.members,
-      profile: cache.profile,
-      demoLoaded: cache.demoLoaded === true,
-      deleted: cache.deleted,
-      familyId: cache.familyId,
-      familyRole: cache.familyRole,
-      familyName: cache.familyName,
-      totalAddedCount: cache.totalAddedCount,
-      levelNotified: cache.levelNotified,
-      onboardingDone: cache.onboardingDone === true,
-      updatedAt: cache.updatedAt
+    wx.setStorageSync(zoneStorageKey(zone), {
+      items: data.items,
+      wardrobes: data.wardrobes,
+      looks: data.looks,
+      lookFavorites: data.lookFavorites,
+      itemFavorites: data.itemFavorites,
+      members: data.members,
+      profile: data.profile,
+      demoLoaded: data.demoLoaded === true,
+      deleted: data.deleted,
+      familyId: data.familyId,
+      familyRole: data.familyRole,
+      familyName: data.familyName,
+      totalAddedCount: data.totalAddedCount,
+      levelNotified: data.levelNotified,
+      onboardingDone: data.onboardingDone === true,
+      updatedAt: data.updatedAt
     });
   } catch (error) {
     console.error('[Wardrobe] 保存本地缓存失败:', error);
   }
 }
 
+// 旧版本只有一份缓存：含家庭信息的缓存整体归入家庭区，个人区仅保留资料与成长数据
+function migrateLegacyZone() {
+  try {
+    if (wx.getStorageSync(ZONE_MIGRATED_KEY)) return;
+    if (zones.personal.familyId && !zones.family.familyId) {
+      const legacy = zones.personal;
+      const personal = createDefaultState();
+      personal.profile = legacy.profile;
+      personal.totalAddedCount = legacy.totalAddedCount;
+      personal.levelNotified = legacy.levelNotified;
+      personal.onboardingDone = legacy.onboardingDone;
+      personal.familyId = legacy.familyId;
+      personal.familyRole = legacy.familyRole;
+      personal.familyName = legacy.familyName;
+      personal.updatedAt = legacy.updatedAt;
+      zones.family = legacy;
+      zones.personal = personal;
+      saveZone(ZONE_PERSONAL);
+      saveZone(ZONE_FAMILY);
+    }
+    wx.setStorageSync(ZONE_MIGRATED_KEY, 1);
+  } catch (error) {
+    console.error('[Wardrobe] 双区缓存迁移失败:', error);
+  }
+}
+
+function readActiveZone() {
+  let stored = '';
+  try {
+    stored = wx.getStorageSync(ZONE_KEY) || '';
+  } catch (error) {
+    console.error('[Wardrobe] 读取视图失败:', error);
+  }
+  if (!(zones.personal.familyId || zones.family.familyId)) {
+    activeZone = ZONE_PERSONAL;
+    return;
+  }
+  activeZone = stored === ZONE_PERSONAL || stored === ZONE_FAMILY ? stored : ZONE_FAMILY;
+}
+
+// 首次访问时加载两区缓存：之后的读写都只依赖内存，避免页面每次读 storage
+function ensureZones() {
+  if (zonesHydrated) return;
+  zonesHydrated = true;
+  zones.personal = loadZoneLocal(ZONE_PERSONAL) || createDefaultState();
+  zones.family = loadZoneLocal(ZONE_FAMILY) || createDefaultState();
+  migrateLegacyZone();
+  readActiveZone();
+}
+
+function getZoneData(zone) {
+  ensureZones();
+  const key = zone === ZONE_FAMILY ? ZONE_FAMILY : ZONE_PERSONAL;
+  if (!zones[key]) zones[key] = createDefaultState();
+  return zones[key];
+}
+
+// 按 id 判断记录归属区：先查个人区再查家庭区，找不到返回空串
+function findRecordZone(collection, id) {
+  ensureZones();
+  if (!id) return '';
+  if ((zones[ZONE_PERSONAL][collection] || []).some((record) => record && record.id === id)) {
+    return ZONE_PERSONAL;
+  }
+  if ((zones[ZONE_FAMILY][collection] || []).some((record) => record && record.id === id)) {
+    return ZONE_FAMILY;
+  }
+  return '';
+}
+
+// 供页面判断记录归属：返回 personal / family / 空串
+function getRecordZone(collection, id) {
+  return findRecordZone(collection, id);
+}
+
 function getData() {
-  if (!cache) {
-    cache = loadLocal() || createDefaultState();
-    saveLocal();
+  ensureZones();
+  const data = getZoneData(activeZone);
+  // 累计录入数只属于个人区：老用户首次升级时按现有单品数初始化一次
+  if (
+    activeZone === ZONE_PERSONAL &&
+    (data.totalAddedCount === null || data.totalAddedCount === undefined)
+  ) {
+    data.totalAddedCount = (data.items || []).filter((item) => !isSampleItemId(item.id)).length;
+    saveZone(activeZone);
   }
-  // 老用户首次升级：按当前单品数（剔除内置示例）初始化一次累计数
-  if (cache.totalAddedCount === null || cache.totalAddedCount === undefined) {
-    cache.totalAddedCount = (cache.items || []).filter((item) => !isSampleItemId(item.id)).length;
-    saveLocal();
+  return data;
+}
+
+function hasFamily() {
+  ensureZones();
+  return !!(zones.personal.familyId || zones.family.familyId);
+}
+
+function membershipField(key) {
+  ensureZones();
+  // 家庭归属以家庭区为准，个人区仅保留迁移兼容
+  return zones.family[key] || zones.personal[key] || '';
+}
+
+function getMembership() {
+  return {
+    familyId: membershipField('familyId'),
+    familyRole: membershipField('familyRole'),
+    familyName: membershipField('familyName')
+  };
+}
+
+function getActiveZone() {
+  ensureZones();
+  return activeZone;
+}
+
+// 切换全局视图：加入家庭后可选，未加入家庭强制个人视图
+function setActiveZone(zone) {
+  ensureZones();
+  const next = zone === ZONE_FAMILY && hasFamily() ? ZONE_FAMILY : ZONE_PERSONAL;
+  activeZone = next;
+  try {
+    wx.setStorageSync(ZONE_KEY, next);
+  } catch (error) {
+    console.error('[Wardrobe] 保存视图失败:', error);
   }
-  return cache;
+  return next;
+}
+
+// ---------- 视图合成与按人喜欢 ----------
+// 喜欢状态始终存个人区：itemFavorites / lookFavorites 可包含家庭共享记录 id
+function favoriteItemSet() {
+  return new Set(getZoneData(ZONE_PERSONAL).itemFavorites || []);
+}
+
+function favoriteLookSet() {
+  return new Set(getZoneData(ZONE_PERSONAL).lookFavorites || []);
+}
+
+function decorateItem(item, favSet) {
+  return Object.assign({}, item, { favorite: favSet.has(item.id) });
+}
+
+function decorateLook(look, favSet) {
+  return Object.assign({}, look, { favorite: favSet.has(look.id) });
+}
+
+// 搭配选品范围：本人个人单品 + 家庭共享单品，允许混合引用
+function getLookPickerItems() {
+  ensureZones();
+  const personalItems = getZoneData(ZONE_PERSONAL).items || [];
+  const familyData = getZoneData(ZONE_FAMILY);
+  const sharedIds = new Set(
+    (familyData.wardrobes || [])
+      .filter((cabinet) => cabinet.isShared === true)
+      .map((cabinet) => cabinet.id)
+  );
+  const familyItems = (familyData.items || []).filter((item) => sharedIds.has(item.wardrobeId));
+  const favSet = favoriteItemSet();
+  const map = new Map();
+  personalItems.concat(familyItems).forEach((item) => {
+    if (item && item.id && !map.has(item.id)) map.set(item.id, item);
+  });
+  return Array.from(map.values()).map((item) => decorateItem(item, favSet));
+}
+
+// 归属变更权限：创建者与管理员可改，其他成员编辑时归属只读
+function canChangeLookScope(look) {
+  if (!look) return true;
+  const membership = getMembership();
+  if (!membership.familyId) return true;
+  if (membership.familyRole === 'owner') return true;
+  // 个人搭配本身只在本人数据中，编辑自己的搭配不受限
+  if (!look.scope || look.scope === 'personal') return true;
+  return !!selfOpenid && look.createdBy === selfOpenid;
+}
+
+// 个人视图额外展示「个人和家庭都显示」且由本人创建的搭配（同一份数据，不复制）
+function bothLooksForMe() {
+  ensureZones();
+  if (!selfOpenid) return [];
+  return (zones[ZONE_FAMILY].looks || [])
+    .filter((look) => look.scope === 'both' && look.createdBy === selfOpenid)
+    .map((look) => Object.assign({}, look, { _zone: ZONE_FAMILY }));
+}
+
+function viewLooks(zone) {
+  ensureZones();
+  if (zone === ZONE_FAMILY) {
+    // 家庭视图：家庭搭配与「个人和家庭都显示」；缺失归属的历史搭配按家庭搭配处理
+    return (zones[ZONE_FAMILY].looks || []).filter((look) => look.scope !== 'personal');
+  }
+  return (zones[ZONE_PERSONAL].looks || []).concat(bothLooksForMe());
+}
+
+// 页面读取入口：当前视图的数据快照，喜欢状态已按人装饰
+function getViewState() {
+  ensureZones();
+  const data = getData();
+  const membership = getMembership();
+  const itemFav = favoriteItemSet();
+  const lookFav = favoriteLookSet();
+  const inFamilyView = activeZone === ZONE_FAMILY;
+  return Object.assign({}, data, {
+    items: (data.items || []).map((item) => decorateItem(item, itemFav)),
+    looks: viewLooks(activeZone).map((look) => decorateLook(look, lookFav)),
+    wardrobes: (data.wardrobes || []).map((cabinet) =>
+      Object.assign({}, cabinet, {
+        // 我的衣橱：自己可共享；家庭衣橱：所有者本人或管理员可取消共享
+        canToggleShare:
+          !inFamilyView ||
+          membership.familyRole === 'owner' ||
+          (!!cabinet.ownerOpenid && cabinet.ownerOpenid === selfOpenid),
+        // 家庭衣橱仅管理员可删除
+        canDelete: !inFamilyView || membership.familyRole === 'owner'
+      })
+    ),
+    activeZone,
+    hasFamily: !!(membership.familyId),
+    familyId: membership.familyId,
+    familyRole: membership.familyRole,
+    familyName: membership.familyName
+  });
+}
+
+// 「我喜欢的单品」：跨两区统一按个人喜欢集合统计
+function getAllFavoriteItems() {
+  ensureZones();
+  const favSet = favoriteItemSet();
+  const map = new Map();
+  (getZoneData(ZONE_PERSONAL).items || []).concat(getZoneData(ZONE_FAMILY).items || []).forEach(
+    (item) => {
+      if (item && item.id && !map.has(item.id)) map.set(item.id, item);
+    }
+  );
+  return Array.from(map.values())
+    .filter((item) => favSet.has(item.id))
+    .map((item) => decorateItem(item, favSet));
+}
+
+// 「我的」页口径：始终按个人区统计，家庭视图下也不变
+function getPersonalOverview() {
+  ensureZones();
+  const data = getZoneData(ZONE_PERSONAL);
+  const favSet = favoriteItemSet();
+  return {
+    profile: data.profile || createDefaultState().profile,
+    itemCount: (data.items || []).length,
+    // 个人搭配 + 本人创建的「个人和家庭都显示」搭配
+    lookCount: (data.looks || []).length + bothLooksForMe().length,
+    wardrobeCount: (data.wardrobes || []).length,
+    // 喜欢按人独立：家庭共享单品计入本人喜欢总数
+    favoriteCount: (data.items || [])
+      .concat(zones[ZONE_FAMILY].items || [])
+      .filter((item) => item && item.id && favSet.has(item.id)).length,
+    levelNotified: Number(data.levelNotified) || 0
+  };
+}
+
+// 家庭页概览：始终取家庭区，不受全局视图影响
+function getFamilyZoneState() {
+  ensureZones();
+  const data = getZoneData(ZONE_FAMILY);
+  return {
+    items: (data.items || []).slice(),
+    wardrobes: (data.wardrobes || []).slice()
+  };
+}
+
+// 家庭成员被取消共享的衣橱提示，页面展示后清空
+function consumeUnsharedNotices() {
+  const list = unsharedNotices.slice();
+  unsharedNotices = [];
+  return list;
+}
+
+// 清理失效的喜欢：记录已不在任何一区（取消共享、被移出家庭、已删除）时自动移除
+function pruneFavorites() {
+  const personal = getZoneData(ZONE_PERSONAL);
+  const itemIds = new Set();
+  (personal.items || []).forEach((item) => itemIds.add(item.id));
+  (zones[ZONE_FAMILY].items || []).forEach((item) => itemIds.add(item.id));
+  const lookIds = new Set();
+  (personal.looks || []).forEach((look) => lookIds.add(look.id));
+  (zones[ZONE_FAMILY].looks || []).forEach((look) => lookIds.add(look.id));
+  let changed = false;
+  const nextItems = (personal.itemFavorites || []).filter((id) => itemIds.has(id));
+  if (nextItems.length !== (personal.itemFavorites || []).length) {
+    personal.itemFavorites = nextItems;
+    changed = true;
+  }
+  const nextLooks = (personal.lookFavorites || []).filter((id) => lookIds.has(id));
+  if (nextLooks.length !== (personal.lookFavorites || []).length) {
+    personal.lookFavorites = nextLooks;
+    changed = true;
+  }
+  if (changed) saveZone(ZONE_PERSONAL);
 }
 
 function hasData(state) {
@@ -293,27 +614,55 @@ function recordUpload(fileID) {
   saveUploadLedger(ledger);
 }
 
-// 整份待推送数据：新增字段即使为空也写入，保证新旧版本都能读到
-function buildPayload() {
-  if (!cache.updatedAt) {
-    cache.updatedAt = Date.now();
+// 内存标记 _zone 不落库；家庭数据剔除按人的喜欢字段
+function stripRecord(record, zone) {
+  const next = Object.assign({}, record);
+  delete next._zone;
+  if (zone === ZONE_FAMILY) {
+    delete next.favorite;
+  }
+  return next;
+}
+
+function stripList(list, zone) {
+  return (list || []).map((record) => stripRecord(record, zone));
+}
+
+// 整份待推送数据：个人区只含个人数据，家庭区只含家庭数据
+function buildPayloadFor(zone) {
+  const data = getZoneData(zone);
+  if (!data.updatedAt) {
+    data.updatedAt = Date.now();
+  }
+  const items = stripList(data.items, zone);
+  const wardrobes = stripList(data.wardrobes, zone);
+  const looks = stripList(data.looks, zone);
+  if (zone === ZONE_FAMILY) {
+    return {
+      items,
+      wardrobes,
+      looks,
+      deleted: data.deleted,
+      familyId: data.familyId || membershipField('familyId'),
+      // 成员累计录入数按人快照保存在家庭文档，用于个人等级不受家人影响
+      totalAddedCount: Number(getZoneData(ZONE_PERSONAL).totalAddedCount) || 0,
+      updatedAt: data.updatedAt
+    };
   }
   return {
-    items: cache.items,
-    wardrobes: cache.wardrobes,
-    looks: cache.looks,
-    lookFavorites: cache.lookFavorites,
-    members: cache.members,
-    profile: cache.profile,
-    demoLoaded: cache.demoLoaded === true,
-    deleted: cache.deleted,
-    familyId: cache.familyId,
-    familyRole: cache.familyRole,
-    familyName: cache.familyName,
-    totalAddedCount: cache.totalAddedCount,
-    levelNotified: cache.levelNotified,
-    onboardingDone: cache.onboardingDone === true,
-    updatedAt: cache.updatedAt
+    items,
+    wardrobes,
+    looks,
+    lookFavorites: data.lookFavorites,
+    itemFavorites: data.itemFavorites,
+    members: data.members,
+    profile: data.profile,
+    demoLoaded: data.demoLoaded === true,
+    deleted: data.deleted,
+    totalAddedCount: data.totalAddedCount,
+    levelNotified: data.levelNotified,
+    onboardingDone: data.onboardingDone === true,
+    updatedAt: data.updatedAt
   };
 }
 
@@ -342,8 +691,9 @@ function callFamily(action, data) {
   );
 }
 
-function pushToFamily() {
-  return callFamily('pushData', { state: buildPayload() })
+function pushFamilyZone() {
+  if (!hasFamily()) return Promise.resolve(false);
+  return callFamily('pushData', { state: buildPayloadFor(ZONE_FAMILY) })
     .then(() => true)
     .catch((error) => {
       console.error('[Wardrobe] 家庭数据同步失败:', error);
@@ -351,22 +701,20 @@ function pushToFamily() {
     });
 }
 
-// 把整份数据写入云数据库；docId 为空时新建记录
-function pushCloud() {
-  if (!cache) {
-    return Promise.resolve(false);
-  }
-  if (cache.familyId) {
-    return pushToFamily();
+// 按区写入云端：个人区直连个人文档，家庭区经 family 云函数
+function pushZone(zone) {
+  const target = zone === ZONE_FAMILY ? ZONE_FAMILY : ZONE_PERSONAL;
+  if (target === ZONE_FAMILY) {
+    return pushFamilyZone();
   }
   if (cloudState !== 'ready' || !database) {
     return Promise.resolve(false);
   }
-  const payload = buildPayload();
-  if (docId) {
+  const payload = buildPayloadFor(ZONE_PERSONAL);
+  if (zoneDocId.personal) {
     return database
       .collection(COLLECTION)
-      .doc(docId)
+      .doc(zoneDocId.personal)
       .set({ data: payload })
       .then(() => true)
       .catch((error) => {
@@ -378,7 +726,7 @@ function pushCloud() {
     .collection(COLLECTION)
     .add({ data: payload })
     .then((res) => {
-      docId = res._id;
+      zoneDocId.personal = res._id;
       return true;
     })
     .catch((error) => {
@@ -388,7 +736,8 @@ function pushCloud() {
 }
 
 // 云端同步成功：图片已上传的置为已同步，仍依赖本地图片的保持待同步
-function markAllSynced() {
+function markAllSynced(zone) {
+  const data = getZoneData(zone);
   let changed = false;
   const applyState = (record, path) => {
     const next = path && isLocalImagePath(path) ? 'pending' : 'synced';
@@ -397,21 +746,22 @@ function markAllSynced() {
       changed = true;
     }
   };
-  (cache.items || []).forEach((item) => applyState(item, item.image));
-  (cache.looks || []).forEach((look) => applyState(look, look.cover));
-  (cache.wardrobes || []).forEach((cabinet) => applyState(cabinet, cabinet.cover));
-  if (cache.profile) {
-    const avatar = cache.profile.avatar || '';
+  (data.items || []).forEach((item) => applyState(item, item.image));
+  (data.looks || []).forEach((look) => applyState(look, look.cover));
+  (data.wardrobes || []).forEach((cabinet) => applyState(cabinet, cabinet.cover));
+  if (data.profile) {
+    const avatar = data.profile.avatar || '';
     const isBuiltin = avatar.indexOf('/assets/') === 0;
-    applyState(cache.profile, isBuiltin ? '' : avatar);
+    applyState(data.profile, isBuiltin ? '' : avatar);
   }
   if (changed) {
-    saveLocal();
+    saveZone(zone);
   }
 }
 
 // 云端同步失败：仍依赖本地图片的记录标记为待同步
-function markLocalImagesPending() {
+function markLocalImagesPending(zone) {
+  const data = getZoneData(zone);
   let changed = false;
   const applyPending = (record, path) => {
     if (path && isLocalImagePath(path) && record.syncState !== 'pending') {
@@ -419,24 +769,29 @@ function markLocalImagesPending() {
       changed = true;
     }
   };
-  (cache.items || []).forEach((item) => applyPending(item, item.image));
-  (cache.looks || []).forEach((look) => applyPending(look, look.cover));
-  (cache.wardrobes || []).forEach((cabinet) => applyPending(cabinet, cabinet.cover));
-  if (cache.profile) {
-    const avatar = cache.profile.avatar || '';
+  (data.items || []).forEach((item) => applyPending(item, item.image));
+  (data.looks || []).forEach((look) => applyPending(look, look.cover));
+  (data.wardrobes || []).forEach((cabinet) => applyPending(cabinet, cabinet.cover));
+  if (data.profile) {
+    const avatar = data.profile.avatar || '';
     if (avatar.indexOf('/assets/') !== 0) {
-      applyPending(cache.profile, avatar);
+      applyPending(data.profile, avatar);
     }
   }
   if (changed) {
-    saveLocal();
+    saveZone(zone);
   }
 }
 
 // ---------- 同步状态与失败重试 ----------
-function loadSyncMeta() {
+function normalizeZoneKey(zone) {
+  return zone === ZONE_FAMILY ? ZONE_FAMILY : ZONE_PERSONAL;
+}
+
+function loadSyncMeta(zone) {
+  const target = normalizeZoneKey(zone);
   try {
-    const raw = wx.getStorageSync(SYNC_META_KEY);
+    const raw = wx.getStorageSync(SYNC_META_KEYS[target]);
     if (raw && typeof raw === 'object') {
       return {
         pending: raw.pending === true,
@@ -450,57 +805,62 @@ function loadSyncMeta() {
   return { pending: false, failCount: 0, lastFailedAt: 0 };
 }
 
-function saveSyncMeta(meta) {
+function saveSyncMeta(zone, meta) {
+  const target = normalizeZoneKey(zone);
   try {
     if (!meta.pending && !meta.failCount) {
-      wx.removeStorageSync(SYNC_META_KEY);
+      wx.removeStorageSync(SYNC_META_KEYS[target]);
       return;
     }
-    wx.setStorageSync(SYNC_META_KEY, meta);
+    wx.setStorageSync(SYNC_META_KEYS[target], meta);
   } catch (error) {
     console.error('[Wardrobe] 保存同步状态失败:', error);
   }
 }
 
-function clearRetryTimer() {
-  if (retryTimer) {
-    clearTimeout(retryTimer);
-    retryTimer = null;
+function clearRetryTimer(zone) {
+  const target = normalizeZoneKey(zone);
+  if (zoneRetryTimers[target]) {
+    clearTimeout(zoneRetryTimers[target]);
+    zoneRetryTimers[target] = null;
   }
 }
 
-function markSyncSuccess() {
-  clearRetryTimer();
-  markAllSynced();
-  saveSyncMeta({ pending: false, failCount: 0, lastFailedAt: 0 });
+function markSyncSuccess(zone) {
+  const target = normalizeZoneKey(zone);
+  clearRetryTimer(target);
+  markAllSynced(target);
+  saveSyncMeta(target, { pending: false, failCount: 0, lastFailedAt: 0 });
 }
 
-function markSyncFailure() {
-  markLocalImagesPending();
-  const meta = loadSyncMeta();
+function markSyncFailure(zone) {
+  const target = normalizeZoneKey(zone);
+  markLocalImagesPending(target);
+  const meta = loadSyncMeta(target);
   meta.pending = true;
   meta.lastFailedAt = Date.now();
   if (meta.failCount < MAX_SYNC_RETRY) {
     const delay = RETRY_DELAYS[meta.failCount] || RETRY_DELAYS[RETRY_DELAYS.length - 1];
     meta.failCount += 1;
-    saveSyncMeta(meta);
-    scheduleRetry(delay);
+    saveSyncMeta(target, meta);
+    scheduleRetry(target, delay);
     return;
   }
-  saveSyncMeta(meta);
+  saveSyncMeta(target, meta);
 }
 
 // 自动重试：2s / 10s / 30s，最多 3 次，达到上限后不再自动重试
-function scheduleRetry(delay) {
-  clearRetryTimer();
-  retryTimer = setTimeout(() => {
-    retryTimer = null;
-    retrySync(false);
+function scheduleRetry(zone, delay) {
+  const target = normalizeZoneKey(zone);
+  clearRetryTimer(target);
+  zoneRetryTimers[target] = setTimeout(() => {
+    zoneRetryTimers[target] = null;
+    retrySync(false, target);
   }, Math.max(0, delay || 0));
 }
 
 // 单次推送超时 15s：超时按失败处理
-function pushWithTimeout() {
+function pushWithTimeout(zone) {
   return new Promise((resolve) => {
     let settled = false;
     const timer = setTimeout(() => {
@@ -508,7 +868,7 @@ function pushWithTimeout() {
       settled = true;
       resolve(false);
     }, PUSH_TIMEOUT);
-    pushCloud().then(
+    pushZone(zone).then(
       (ok) => {
         if (settled) return;
         settled = true;
@@ -525,65 +885,74 @@ function pushWithTimeout() {
   });
 }
 
-// 本地缓存立即生效，云端按顺序串行同步，避免并发覆盖
-function persist() {
-  const data = getData();
+// 本地缓存立即生效，云端按区串行同步，避免并发覆盖
+function persistZone(zone) {
+  const target = normalizeZoneKey(zone);
+  const data = getZoneData(target);
   data.updatedAt = Date.now();
-  saveLocal();
-  writeChain = writeChain
+  saveZone(target);
+  zoneChains[target] = zoneChains[target]
     .then(() => initPromise || init())
-    .then(() => pushWithTimeout())
+    .then(() => pushWithTimeout(target))
     .then((ok) => {
       if (ok) {
-        markSyncSuccess();
+        markSyncSuccess(target);
       } else {
-        markSyncFailure();
+        markSyncFailure(target);
       }
       return ok;
     })
     .catch((error) => {
       console.error('[Wardrobe] 数据同步异常:', error);
-      markSyncFailure();
+      markSyncFailure(target);
       return false;
     });
-  return writeChain;
+  return zoneChains[target];
 }
 
 // 手动重试：忽略重试上限，计数归零重算；自动重试沿用当前计数
-function retrySync(manual) {
-  const meta = loadSyncMeta();
+function retrySync(manual, zone) {
+  const target = zone ? normalizeZoneKey(zone) : activeZone;
+  const meta = loadSyncMeta(target);
   if (manual) {
     meta.failCount = 0;
     meta.pending = true;
     meta.lastFailedAt = 0;
-    clearRetryTimer();
-    saveSyncMeta(meta);
+    clearRetryTimer(target);
+    saveSyncMeta(target, meta);
   }
   migrateLocalImages();
   runFileCleanup();
-  return persist();
+  return persistZone(target);
 }
 
-// 网络恢复：存在待推送或失败时自动重试，并顺带清理云文件
+// 网络恢复：两区存在待推送或失败时分别自动重试
 function handleNetworkChange(isConnected) {
   if (!isConnected) return;
-  const meta = loadSyncMeta();
-  if (meta.pending && meta.failCount < MAX_SYNC_RETRY && !retryTimer) {
-    retrySync(false);
-  }
+  [ZONE_PERSONAL, ZONE_FAMILY].forEach((target) => {
+    if (target === ZONE_FAMILY && !hasFamily()) return;
+    const meta = loadSyncMeta(target);
+    if (meta.pending && meta.failCount < MAX_SYNC_RETRY && !zoneRetryTimers[target]) {
+      retrySync(false, target);
+    }
+  });
   runFileCleanup();
 }
 
 // 冷启动：保留未同步状态，failCount 未达上限时自动再试一次
 function resumeSyncIfNeeded() {
-  const meta = loadSyncMeta();
-  if (!meta.pending || meta.failCount >= MAX_SYNC_RETRY) return;
-  scheduleRetry(0);
+  [ZONE_PERSONAL, ZONE_FAMILY].forEach((target) => {
+    if (target === ZONE_FAMILY && !hasFamily()) return;
+    const meta = loadSyncMeta(target);
+    if (!meta.pending || meta.failCount >= MAX_SYNC_RETRY) return;
+    scheduleRetry(target, 0);
+  });
 }
 
-function getSyncStatus() {
-  const data = getData();
-  const meta = loadSyncMeta();
+function getSyncStatus(zone) {
+  const target = zone ? normalizeZoneKey(zone) : activeZone;
+  const data = getZoneData(target);
+  const meta = loadSyncMeta(target);
   const pendingItems = (data.items || []).filter((item) => item.syncState === 'pending').length;
   const pendingLooks = (data.looks || []).filter((look) => look.syncState === 'pending').length;
   const pendingWardrobes = (data.wardrobes || []).filter(
@@ -768,9 +1137,14 @@ function mergeDeleted(local, remote) {
 }
 
 // 按墓碑剔除已删除记录，避免云端旧数据把删除结果复活
+// 记录比墓碑更新时视为重新保存（如搭配改归属），允许恢复
 function filterDeleted(list, deleted) {
   if (!deleted) return list || [];
-  return (list || []).filter((item) => item && item.id && !deleted[item.id]);
+  return (list || []).filter((item) => {
+    if (!item || !item.id) return false;
+    const at = Number(deleted[item.id]) || 0;
+    return !at || (Number(item.updatedAt) || 0) > at;
+  });
 }
 
 // 单条墓碑：deletedAt 非 0 一律过滤，避免家庭成员端看到已删记录
@@ -822,20 +1196,78 @@ function mergeStates(local, remote) {
   };
 }
 
+function pullPersonalData() {
+  if (cloudState !== 'ready' || !database) return Promise.resolve(false);
+  return database
+    .collection(COLLECTION)
+    .where({ _openid: '{openid}' })
+    // 多端并发首次初始化可能产生多条文档：始终取最新一条，避免绑定旧副本
+    .orderBy('updatedAt', 'desc')
+    .limit(1)
+    .get()
+    .then((res) => {
+      const doc = res.data && res.data[0];
+      const local = getZoneData(ZONE_PERSONAL);
+      const membership = getMembership();
+      if (!doc) {
+        // 云端无记录：本地有数据、已完成引导或改过资料才推送，全新空态不写云
+        if (
+          hasData(local) ||
+          local.onboardingDone === true ||
+          (local.profile && local.profile.updatedAt > 0)
+        ) {
+          return persistZone(ZONE_PERSONAL).then(() => true);
+        }
+        saveZone(ZONE_PERSONAL);
+        return true;
+      }
+      zoneDocId.personal = doc._id;
+      if (doc._openid) selfOpenid = doc._openid;
+      const remote = normalizeState(doc);
+      // 本机没有任何数据、无删除墓碑且未改过资料：直接以云端为准，但引导完成标记取或
+      const localProfileTouched = !!(local.profile && local.profile.updatedAt > 0);
+      let nextState;
+      let localContributed = false;
+      let dirty = false;
+      if (!hasData(local) && !hasTombstones(local) && !localProfileTouched) {
+        nextState = Object.assign({}, remote, {
+          onboardingDone: remote.onboardingDone === true || local.onboardingDone === true
+        });
+      } else {
+        const merged = mergeStates(local, remote);
+        nextState = merged.state;
+        localContributed = merged.localContributed;
+        dirty = merged.dirty;
+      }
+      // 个人文档不承载家庭归属，保留本地成员信息
+      nextState.familyId = membership.familyId;
+      nextState.familyRole = membership.familyRole;
+      nextState.familyName = membership.familyName;
+      zones[ZONE_PERSONAL] = nextState;
+      saveZone(ZONE_PERSONAL);
+      if (localContributed) {
+        wx.showToast({ title: '已合并本机与之前保存的数据', icon: 'none' });
+      }
+      return dirty ? persistZone(ZONE_PERSONAL).then(() => true) : true;
+    });
+}
+
 function init() {
-  if (initPromise) {
-    return initPromise;
-  }
-  cache = loadLocal();
+  if (initPromise) return initPromise;
+  ensureZones();
   initializing = true;
   initPromise = new Promise((resolve) => {
+    const finish = (ok) => {
+      resolve(!!ok);
+      migrateLocalImages();
+      runFileCleanup();
+      resumeSyncIfNeeded();
+    };
     if (!wx.cloud) {
       cloudState = 'disabled';
-      if (!cache) {
-        cache = createDefaultState();
-        saveLocal();
-      }
-      resolve(false);
+      saveZone(ZONE_PERSONAL);
+      saveZone(ZONE_FAMILY);
+      finish(false);
       return;
     }
     try {
@@ -843,91 +1275,32 @@ function init() {
     } catch (error) {
       console.error('[Wardrobe] 云开发初始化失败:', error);
       cloudState = 'disabled';
-      if (!cache) {
-        cache = createDefaultState();
-        saveLocal();
-      }
-      resolve(false);
+      saveZone(ZONE_PERSONAL);
+      saveZone(ZONE_FAMILY);
+      finish(false);
       return;
     }
     database = wx.cloud.database();
-    // 家庭模式：不直连集合，改为经云函数拉取家庭数据
-    if (cache && cache.familyId) {
-      cloudState = 'ready';
-      pullFamilyData()
-        .catch((error) => {
+    cloudState = 'ready';
+    // 两区独立拉取：个人区失败不影响家庭区，家庭区失败只影响家庭视图
+    pullPersonalData()
+      .catch((error) => {
+        console.error('[Wardrobe] 个人数据加载失败，暂用本地缓存:', error);
+        return false;
+      })
+      .then(() => {
+        if (!hasFamily()) return false;
+        return pullFamilyData().catch((error) => {
           console.error('[Wardrobe] 家庭数据加载失败，核对成员关系:', error);
           // 可能已被移出家庭或家庭已解散：核验后立即清空本地共享数据
           return syncFamilyMembership().then(() => false);
-        })
-        .then((ok) => {
-          resolve(!!ok);
-          migrateLocalImages();
-          runFileCleanup();
-          resumeSyncIfNeeded();
         });
-      return;
-    }
-    database
-      .collection(COLLECTION)
-      .where({ _openid: '{openid}' })
-      // 多端并发首次初始化可能产生多条文档：始终取最新一条，避免绑定旧副本
-      .orderBy('updatedAt', 'desc')
-      .limit(1)
-      .get()
-      .then((res) => {
-        const doc = res.data && res.data[0];
-        cloudState = 'ready';
-        if (!doc) {
-          // 云端无记录：本地有数据、已完成引导或改过资料才推送，全新空态不写云
-          if (!cache) cache = createDefaultState();
-          return hasData(cache) ||
-            cache.onboardingDone === true ||
-            (cache.profile && cache.profile.updatedAt > 0)
-            ? pushCloud()
-            : false;
-        }
-        docId = doc._id;
-        const remote = normalizeState(doc);
-        if (!cache) cache = createDefaultState();
-        // 本机没有任何数据、无删除墓碑且未改过资料：直接以云端为准，但引导完成标记取或
-        const localProfileTouched = !!(cache.profile && cache.profile.updatedAt > 0);
-        if (!hasData(cache) && !hasTombstones(cache) && !localProfileTouched) {
-          cache = Object.assign({}, remote, {
-            onboardingDone: remote.onboardingDone === true || cache.onboardingDone === true
-          });
-          saveLocal();
-          return true;
-        }
-        const merged = mergeStates(cache, remote);
-        cache = merged.state;
-        saveLocal();
-        if (merged.localContributed) {
-          wx.showToast({ title: '已合并本机与之前保存的数据', icon: 'none' });
-        }
-        if (merged.dirty) {
-          return pushCloud();
-        }
-        return true;
       })
-      .then((ok) => {
-        resolve(!!ok);
-        migrateLocalImages();
+      .then((familyOk) => {
+        if (!hasFamily() || familyOk) pruneFavorites();
         // 启动后核对上传台账，回收未被引用的孤儿云文件
         sweepOrphanFiles();
-        // 执行待清理队列，并恢复未完成的同步
-        runFileCleanup();
-        resumeSyncIfNeeded();
-        syncFamilyMembership();
-      })
-      .catch((error) => {
-        console.error('[Wardrobe] 云端数据加载失败，暂用本地缓存:', error);
-        cloudState = 'disabled';
-        if (!cache) {
-          cache = createDefaultState();
-          saveLocal();
-        }
-        resolve(false);
+        finish(!!familyOk);
       });
   });
   // 初始化结束后恢复常规定义：家庭云函数重新等待初始化完成
@@ -943,18 +1316,17 @@ function isCloudReady() {
 
 // 新手引导是否需要展示：只要未完成过就展示一次，不再看单品数量
 function isOnboardingNeeded() {
-  const data = getData();
-  return data.onboardingDone !== true;
+  return getZoneData(ZONE_PERSONAL).onboardingDone !== true;
 }
 
 // 完成新手引导：写入标记并同步云端（空数据也会写入，保证换设备不重复引导）
 function completeOnboarding() {
-  const data = getData();
+  const data = getZoneData(ZONE_PERSONAL);
   if (data.onboardingDone === true) {
     return;
   }
   data.onboardingDone = true;
-  persist();
+  persistZone(ZONE_PERSONAL);
 }
 
 // ---------- 图片：压缩 + 并发上传 ----------
@@ -1094,54 +1466,71 @@ function uploadImage(filePath) {
   );
 }
 
-// 首次接入云开发时，把本地已有的图片压缩后迁移到云存储
+// 首次接入云开发时，把本地已有的图片压缩后迁移到云存储（两区各自处理）
 function migrateLocalImages() {
   if (cloudState !== 'ready') return;
-  const tasks = [];
-  getData().items.forEach((item) => {
-    if (isLocalImagePath(item.image)) {
-      tasks.push(
-        compressImage(item.image)
-          .then((path) => uploadImage(path))
-          .then((fileID) => {
-            if (fileID) item.image = fileID;
-          })
-      );
+  [ZONE_PERSONAL, ZONE_FAMILY].forEach((zone) => {
+    if (zone === ZONE_FAMILY && !hasFamily()) return;
+    const data = getZoneData(zone);
+    let dirty = false;
+    const tasks = [];
+    (data.items || []).forEach((item) => {
+      if (isLocalImagePath(item.image)) {
+        tasks.push(
+          compressImage(item.image)
+            .then((path) => uploadImage(path))
+            .then((fileID) => {
+              if (fileID) {
+                item.image = fileID;
+                dirty = true;
+              }
+            })
+        );
+      }
+    });
+    (data.wardrobes || []).forEach((cabinet) => {
+      if (isLocalImagePath(cabinet.cover)) {
+        tasks.push(
+          compressImage(cabinet.cover)
+            .then((path) => uploadImage(path))
+            .then((fileID) => {
+              if (fileID) {
+                cabinet.cover = fileID;
+                dirty = true;
+              }
+            })
+        );
+      }
+    });
+    (data.looks || []).forEach((look) => {
+      if (isLocalImagePath(look.cover)) {
+        tasks.push(
+          compressImage(look.cover)
+            .then((path) => uploadImage(path))
+            .then((fileID) => {
+              if (fileID) {
+                look.cover = fileID;
+                dirty = true;
+              }
+            })
+        );
+      }
+    });
+    if (tasks.length) {
+      Promise.all(tasks).then(() => {
+        if (dirty) persistZone(zone);
+      });
     }
   });
-  getData().wardrobes.forEach((cabinet) => {
-    if (isLocalImagePath(cabinet.cover)) {
-      tasks.push(
-        compressImage(cabinet.cover)
-          .then((path) => uploadImage(path))
-          .then((fileID) => {
-            if (fileID) cabinet.cover = fileID;
-          })
-      );
-    }
-  });
-  getData().looks.forEach((look) => {
-    if (isLocalImagePath(look.cover)) {
-      tasks.push(
-        compressImage(look.cover)
-          .then((path) => uploadImage(path))
-          .then((fileID) => {
-            if (fileID) look.cover = fileID;
-          })
-      );
-    }
-  });
-  if (!tasks.length) return;
-  Promise.all(tasks).then(() => persist());
 }
 
 function getState() {
-  return getData();
+  return getViewState();
 }
 
 // 保存个人资料：昵称必填由页面校验，此处兜底保留原昵称；头像为空时保留原头像
 function setProfile(nickname, avatar) {
-  const data = getData();
+  const data = getZoneData(ZONE_PERSONAL);
   const prev = normalizeProfile(data.profile);
   const rawName = typeof nickname === 'string' ? nickname.trim().slice(0, NICKNAME_MAX) : '';
   const nextAvatar = typeof avatar === 'string' && avatar ? avatar : prev.avatar;
@@ -1152,18 +1541,22 @@ function setProfile(nickname, avatar) {
       nextAvatar.indexOf('/assets/') !== 0 && isLocalImagePath(nextAvatar) ? 'pending' : 'synced',
     updatedAt: Date.now()
   };
-  persist();
+  persistZone(ZONE_PERSONAL);
   return data.profile;
 }
 
 // 喜欢的单品优先展示，其余按加入时间倒序
 function getSortedItems() {
-  return getData().items.slice().sort((a, b) => {
-    if (!!a.favorite !== !!b.favorite) {
-      return a.favorite ? -1 : 1;
-    }
-    return String(b.addedAt).localeCompare(String(a.addedAt));
-  });
+  const data = getData();
+  const favSet = favoriteItemSet();
+  return data.items
+    .map((item) => decorateItem(item, favSet))
+    .sort((a, b) => {
+      if (!!a.favorite !== !!b.favorite) {
+        return a.favorite ? -1 : 1;
+      }
+      return String(b.addedAt).localeCompare(String(a.addedAt));
+    });
 }
 
 function touch(record) {
@@ -1171,10 +1564,10 @@ function touch(record) {
   return record;
 }
 
-// 记录删除墓碑：删除按 id 幂等，重复删除同一 id 只刷新墓碑时间
-function markDeleted(key, id) {
+// 记录删除墓碑：按区记录，删除按 id 幂等，重复删除同一 id 只刷新墓碑时间
+function markDeleted(key, id, zone) {
   if (!id) return;
-  const data = getData();
+  const data = getZoneData(zone || activeZone);
   if (!data.deleted || !data.deleted[key]) {
     data.deleted = normalizeDeleted(data.deleted);
   }
@@ -1189,11 +1582,18 @@ function markDeleted(key, id) {
   }
 }
 
+// 当前视图对应的写入区：家庭视图写家庭区，个人视图写个人区
+function writeZone() {
+  return activeZone === ZONE_FAMILY && hasFamily() ? ZONE_FAMILY : ZONE_PERSONAL;
+}
+
 function addItem(item) {
-  const data = getData();
-  const next = touch(
-    Object.assign({ syncState: 'synced', favorite: false }, item)
-  );
+  ensureZones();
+  const zone = writeZone();
+  const data = getZoneData(zone);
+  const next = touch(Object.assign({ syncState: 'synced' }, item));
+  // 记录上的 favorite 不再作为喜欢来源，统一由个人喜欢集合维护
+  delete next.favorite;
   // 按 id 幂等：同一草稿重复保存时覆盖，避免重复点击产生多条记录
   const exists = data.items.some((current) => current.id === next.id);
   data.items = exists
@@ -1201,20 +1601,30 @@ function addItem(item) {
         current.id === next.id ? Object.assign({}, current, next) : current
       )
     : [next].concat(data.items);
-  // 累计录入数只统计真正新增的记录，示例单品不计入
+  // 累计录入数始终记在个人区，家庭视图新增同样计入本人
+  let countChanged = false;
   if (!exists && !isSampleItemId(next.id)) {
-    data.totalAddedCount = (Number(data.totalAddedCount) || 0) + 1;
+    const personal = getZoneData(ZONE_PERSONAL);
+    personal.totalAddedCount = (Number(personal.totalAddedCount) || 0) + 1;
+    countChanged = true;
   }
-  persist();
+  persistZone(zone);
+  if (zone === ZONE_FAMILY && countChanged) {
+    persistZone(ZONE_PERSONAL);
+  }
 }
 
 function updateItem(item) {
-  const data = getData();
+  ensureZones();
+  const zone = findRecordZone('items', item.id) || activeZone;
+  const data = getZoneData(zone);
   const previous = data.items.find((current) => current.id === item.id);
+  const patch = Object.assign({}, item);
+  delete patch.favorite;
   data.items = data.items.map((current) =>
-    current.id === item.id ? touch(Object.assign({}, current, item)) : current
+    current.id === item.id ? touch(Object.assign({}, current, patch)) : current
   );
-  persist();
+  persistZone(zone);
   // 替换图片：旧云文件入队清理，失败不影响保存结果
   if (previous && previous.image && previous.image !== item.image) {
     enqueueFileCleanup([previous.image]);
@@ -1223,21 +1633,37 @@ function updateItem(item) {
 }
 
 function removeItem(id) {
-  const data = getData();
+  ensureZones();
+  const zone = findRecordZone('items', id) || activeZone;
+  const data = getZoneData(zone);
   const target = data.items.find((item) => item.id === id);
-  markDeleted('items', id);
+  markDeleted('items', id, zone);
   data.items = data.items.filter((item) => item.id !== id);
-  persist();
+  // 喜欢集合按人独立：删除后同步移除，避免留下失效 id
+  const personal = getZoneData(ZONE_PERSONAL);
+  const favoriteChanged = (personal.itemFavorites || []).indexOf(id) >= 0;
+  if (favoriteChanged) {
+    personal.itemFavorites = personal.itemFavorites.filter((current) => current !== id);
+  }
+  persistZone(zone);
+  if (zone !== ZONE_PERSONAL && favoriteChanged) {
+    persistZone(ZONE_PERSONAL);
+  }
   if (target) {
     enqueueFileCleanup([target.image]);
     runFileCleanup();
   }
 }
 
-// 批量移动：只保存一次；返回实际移动数量
+// 批量移动：只保存一次；目标衣橱所在区以外的单品保持不变，返回实际移动数量
 function batchMove(ids, wardrobeId) {
-  const data = getData();
-  const set = new Set((ids || []).slice(0, BATCH_MAX));
+  ensureZones();
+  const list = ids || [];
+  if (!list.length) return 0;
+  // 目标衣橱决定写入区：跨区选择时只移动同区单品，避免把家庭单品挂到个人衣橱
+  const zone = findRecordZone('wardrobes', wardrobeId) || activeZone;
+  const data = getZoneData(zone);
+  const set = new Set(list.slice(0, BATCH_MAX));
   if (!set.size) return 0;
   let moved = 0;
   data.items = data.items.map((item) => {
@@ -1245,29 +1671,51 @@ function batchMove(ids, wardrobeId) {
     moved += 1;
     return touch(Object.assign({}, item, { wardrobeId }));
   });
-  if (moved) persist();
+  if (moved) persistZone(zone);
   return moved;
 }
 
-// 批量删除：先删数据再一次保存，云文件统一入队异步清理
+// 批量删除：按记录归属区分别删除，喜欢集合统一清理，云文件统一入队异步清理
 function batchRemove(ids) {
-  const data = getData();
-  const set = new Set((ids || []).slice(0, BATCH_MAX));
-  if (!set.size) return 0;
-  const files = [];
-  const removed = data.items.filter((item) => {
-    if (!set.has(item.id)) return false;
-    if (item.image && item.image.indexOf('cloud://') === 0) files.push(item.image);
-    return true;
+  ensureZones();
+  const list = (ids || []).slice(0, BATCH_MAX);
+  if (!list.length) return 0;
+  const byZone = { [ZONE_PERSONAL]: [], [ZONE_FAMILY]: [] };
+  list.forEach((id) => {
+    const zone = findRecordZone('items', id);
+    if (zone) byZone[zone].push(id);
   });
-  removed.forEach((item) => markDeleted('items', item.id));
-  data.items = data.items.filter((item) => !set.has(item.id));
-  if (removed.length) {
-    persist();
+  const files = [];
+  let removed = 0;
+  let favoritesChanged = false;
+  const personal = getZoneData(ZONE_PERSONAL);
+  [ZONE_PERSONAL, ZONE_FAMILY].forEach((zone) => {
+    const set = new Set(byZone[zone]);
+    if (!set.size) return;
+    const data = getZoneData(zone);
+    const kept = [];
+    data.items.forEach((item) => {
+      if (!set.has(item.id)) {
+        kept.push(item);
+        return;
+      }
+      if (item.image && item.image.indexOf('cloud://') === 0) files.push(item.image);
+      markDeleted('items', item.id, zone);
+      removed += 1;
+    });
+    if (kept.length === data.items.length) return;
+    data.items = kept;
+    persistZone(zone);
+    const before = (personal.itemFavorites || []).length;
+    personal.itemFavorites = (personal.itemFavorites || []).filter((id) => !set.has(id));
+    if (personal.itemFavorites.length !== before) favoritesChanged = true;
+  });
+  if (favoritesChanged) persistZone(ZONE_PERSONAL);
+  if (removed) {
     enqueueFileCleanup(files);
     runFileCleanup();
   }
-  return removed.length;
+  return removed;
 }
 
 // 写操作短节流：同一目标 300ms 内的重复触发直接忽略，避免网络慢时连点导致状态抖动
@@ -1282,39 +1730,102 @@ function allowWrite(key) {
   return true;
 }
 
-// 切换「喜欢」状态
+// 切换「喜欢」状态：始终写个人区的喜欢集合，家庭单品同样按人独立
 function toggleFavorite(id) {
-  const data = getData();
-  const target = data.items.find((item) => item.id === id);
-  if (!target) return false;
+  ensureZones();
+  const personal = getZoneData(ZONE_PERSONAL);
+  const exists =
+    (personal.items || []).some((item) => item.id === id) ||
+    (zones[ZONE_FAMILY].items || []).some((item) => item.id === id);
+  if (!exists) return false;
+  const set = new Set(personal.itemFavorites || []);
   // 连点拦截：返回当前状态，不产生一次额外翻转
-  if (!allowWrite(`fav:${id}`)) return !!target.favorite;
-  let nextValue = false;
-  data.items = data.items.map((item) => {
-    if (item.id !== id) return item;
-    nextValue = !item.favorite;
-    return touch(Object.assign({}, item, { favorite: nextValue }));
-  });
-  persist();
+  if (!allowWrite(`fav:${id}`)) return set.has(id);
+  const nextValue = !set.has(id);
+  if (nextValue) {
+    set.add(id);
+  } else {
+    set.delete(id);
+  }
+  personal.itemFavorites = Array.from(set);
+  persistZone(ZONE_PERSONAL);
   return nextValue;
 }
 
 function moveItem(itemId, wardrobeId) {
-  const data = getData();
+  ensureZones();
+  const zone = findRecordZone('items', itemId) || activeZone;
+  const data = getZoneData(zone);
   data.items = data.items.map((item) =>
     item.id === itemId ? touch(Object.assign({}, item, { wardrobeId })) : item
   );
-  persist();
+  persistZone(zone);
 }
 
 function getCabinet(id) {
-  return getData().wardrobes.find((cabinet) => cabinet.id === id) || null;
+  ensureZones();
+  const zone = findRecordZone('wardrobes', id);
+  if (!zone) return null;
+  return zones[zone].wardrobes.find((cabinet) => cabinet.id === id) || null;
+}
+
+// 单品详情按 id 查找：两区都查，从喜欢列表或搭配详情跳转时也能打开
+function getItem(id) {
+  ensureZones();
+  if (!id) return null;
+  const favSet = favoriteItemSet();
+  const personal = (zones[ZONE_PERSONAL].items || []).find((item) => item && item.id === id);
+  if (personal) {
+    return decorateItem(Object.assign({}, personal, { _zone: ZONE_PERSONAL }), favSet);
+  }
+  const family = (zones[ZONE_FAMILY].items || []).find((item) => item && item.id === id);
+  if (family) {
+    return decorateItem(Object.assign({}, family, { _zone: ZONE_FAMILY }), favSet);
+  }
+  return null;
+}
+
+// 指定归属区的衣橱列表：单品转移衣橱时只展示同区目标
+function getZoneWardrobes(zone) {
+  ensureZones();
+  const key = zone === ZONE_FAMILY ? ZONE_FAMILY : ZONE_PERSONAL;
+  return (zones[key].wardrobes || []).slice();
+}
+
+// 指定归属区的单品列表：批量移动时统计各衣橱件数
+function getZoneItems(zone) {
+  ensureZones();
+  const key = zone === ZONE_FAMILY ? ZONE_FAMILY : ZONE_PERSONAL;
+  return (zones[key].items || []).slice();
+}
+
+// 引用指定单品的全部搭配：跨两区去重统计，删除单品时用于提示
+function getLooksByItem(itemId) {
+  ensureZones();
+  if (!itemId) return [];
+  const lookFav = favoriteLookSet();
+  const personal = (zones[ZONE_PERSONAL].looks || []).map((look) =>
+    decorateLook(Object.assign({}, look, { _zone: ZONE_PERSONAL }), lookFav)
+  );
+  const family = (zones[ZONE_FAMILY].looks || []).map((look) =>
+    decorateLook(Object.assign({}, look, { _zone: ZONE_FAMILY }), lookFav)
+  );
+  const map = new Map();
+  personal.concat(family).forEach((look) => {
+    if (look && look.id && !map.has(look.id)) map.set(look.id, look);
+  });
+  return Array.from(map.values()).filter((look) => (look.itemIds || []).indexOf(itemId) >= 0);
 }
 
 function addCabinet(cabinet) {
-  const data = getData();
+  ensureZones();
+  const zone = writeZone();
+  const data = getZoneData(zone);
   const next = Object.assign({}, cabinet);
   next.createdAt = Number(next.createdAt) || Date.now();
+  // 家庭视图新建的衣橱直接成为共享衣橱，创建者即所有者
+  next.isShared = zone === ZONE_FAMILY;
+  next.ownerOpenid = next.ownerOpenid || selfOpenid || '';
   next.syncState = isLocalImagePath(next.cover) ? 'pending' : 'synced';
   touch(next);
   // 按 id 幂等：重复提交同一草稿不新增衣橱
@@ -1326,11 +1837,14 @@ function addCabinet(cabinet) {
           : current
       )
     : data.wardrobes.concat([next]);
-  persist();
+  persistZone(zone);
+  return next;
 }
 
 function updateCabinet(cabinet) {
-  const data = getData();
+  ensureZones();
+  const zone = findRecordZone('wardrobes', cabinet.id) || activeZone;
+  const data = getZoneData(zone);
   data.wardrobes = data.wardrobes.map((current) =>
     current.id === cabinet.id
       ? touch(
@@ -1340,12 +1854,14 @@ function updateCabinet(cabinet) {
         )
       : current
   );
-  persist();
+  persistZone(zone);
 }
 
-// 删除衣橱时的转移目标：剩余衣橱中创建最早的一个；无 createdAt 的旧数据按 id 升序兜底
+// 删除衣橱时的转移目标：同一归属区内剩余衣橱中创建最早的一个
 function getTransferTarget(id) {
-  const remaining = getData().wardrobes.filter((current) => current.id !== id);
+  ensureZones();
+  const zone = findRecordZone('wardrobes', id) || activeZone;
+  const remaining = getZoneData(zone).wardrobes.filter((current) => current.id !== id);
   if (remaining.length === 0) {
     return null;
   }
@@ -1361,47 +1877,49 @@ function getTransferTarget(id) {
 
 // 删除衣橱：单品批量转移到最早的剩余衣橱，一次保存；仅剩一个衣橱时不允许删除
 function removeWardrobe(id) {
-  const data = getData();
+  ensureZones();
+  const zone = findRecordZone('wardrobes', id) || activeZone;
+  const data = getZoneData(zone);
   const cabinet = data.wardrobes.find((current) => current.id === id);
   if (!cabinet) {
     return { ok: false, reason: 'notfound' };
+  }
+  // 家庭衣橱仅管理员（家庭创建者）可删除，成员端不渲染入口且服务端拒绝
+  if (zone === ZONE_FAMILY && getMembership().familyRole !== 'owner') {
+    return { ok: false, reason: 'forbidden' };
   }
   const target = getTransferTarget(id);
   if (!target) {
     return { ok: false, reason: 'last' };
   }
   const moved = data.items.filter((item) => item.wardrobeId === id).length;
-  markDeleted('wardrobes', id);
+  markDeleted('wardrobes', id, zone);
   data.wardrobes = data.wardrobes.filter((current) => current.id !== id);
   data.items = data.items.map((item) =>
     item.wardrobeId === id
       ? touch(Object.assign({}, item, { wardrobeId: target.id }))
       : item
   );
-  persist();
+  persistZone(zone);
   // 只清理被删衣橱的封面，被转移单品的图片全部保留
   enqueueFileCleanup([cabinet.cover]);
   runFileCleanup();
   return { ok: true, moved, targetName: target.name };
 }
 
+// 家庭衣橱共享开关权限：管理员或衣橱所有者本人
+function canToggleWardrobeShare(cabinet) {
+  if (!cabinet) return false;
+  if (getMembership().familyRole === 'owner') return true;
+  return !!selfOpenid && !!cabinet.ownerOpenid && cabinet.ownerOpenid === selfOpenid;
+}
+
+// 共享 / 取消共享：必须经云函数原子移交，未加入家庭时不可共享
 function toggleCabinetShare(id) {
-  const data = getData();
-  if (!data.wardrobes.some((cabinet) => cabinet.id === id)) return;
-  // 家庭模式：共享开关仅管理员可改，且必须经云函数校验
-  if (data.familyId) {
-    toggleFamilyShare(id).catch((error) => {
-      wx.showToast({ title: error.message || '操作失败', icon: 'none' });
-    });
-    return;
+  if (!hasFamily()) {
+    return Promise.reject(new Error('加入家庭后才能共享衣橱'));
   }
-  if (!allowWrite(`share:${id}`)) return;
-  data.wardrobes = data.wardrobes.map((cabinet) =>
-    cabinet.id === id
-      ? touch(Object.assign({}, cabinet, { isShared: !cabinet.isShared }))
-      : cabinet
-  );
-  persist();
+  return toggleFamilyShare(id);
 }
 
 // 拍照/相册图片：本地持久化 → 压缩 → 云存储上传，返回 cloud:// 或本地路径
@@ -1449,55 +1967,68 @@ function saveImage(tempFilePath) {
 }
 
 function getMembers() {
-  return getData().members;
+  return getZoneData(ZONE_PERSONAL).members;
 }
 
 function addMember(member) {
-  const data = getData();
+  const data = getZoneData(ZONE_PERSONAL);
   const next = touch(Object.assign({}, member));
   // 按 id 幂等：重复提交同一成员不会产生重复记录
   const exists = data.members.some((current) => current.id === next.id);
   data.members = exists
     ? data.members.map((current) => (current.id === next.id ? next : current))
     : data.members.concat([next]);
-  persist();
+  persistZone(ZONE_PERSONAL);
 }
 
 function removeMember(id) {
-  const data = getData();
+  const data = getZoneData(ZONE_PERSONAL);
   if (data.members.length <= 1) {
     return false;
   }
-  markDeleted('members', id);
+  markDeleted('members', id, ZONE_PERSONAL);
   data.members = data.members.filter((member) => member.id !== id);
-  persist();
+  persistZone(ZONE_PERSONAL);
   return true;
 }
 
+// 搭配详情 / 编辑页按 id 查找：两区都查，家庭搭配同样可打开
 function getLook(id) {
-  return getData().looks.find((look) => look.id === id) || null;
+  ensureZones();
+  const personal = (zones[ZONE_PERSONAL].looks || []).find((look) => look.id === id);
+  if (personal) return Object.assign({}, personal, { _zone: ZONE_PERSONAL });
+  const family = (zones[ZONE_FAMILY].looks || []).find((look) => look.id === id);
+  if (family) return Object.assign({}, family, { _zone: ZONE_FAMILY });
+  return null;
 }
 
-// 搭配喜欢：与 lookFavorites（灵感收藏，本期不展示）是两套数据，互不影响
+// 搭配喜欢：始终写个人区的喜欢集合，家庭搭配同样按人独立
 function toggleLookFavorite(id) {
-  const data = getData();
-  const target = data.looks.find((look) => look.id === id);
-  if (!target) return false;
+  ensureZones();
+  const personal = getZoneData(ZONE_PERSONAL);
+  const exists =
+    (personal.looks || []).some((look) => look.id === id) ||
+    (zones[ZONE_FAMILY].looks || []).some((look) => look.id === id);
+  if (!exists) return false;
+  const set = new Set(personal.lookFavorites || []);
   // 连点拦截：返回当前状态，不产生一次额外翻转
-  if (!allowWrite(`lookFav:${id}`)) return target.favorite === true;
-  let nextValue = false;
-  data.looks = data.looks.map((look) => {
-    if (look.id !== id) return look;
-    nextValue = look.favorite !== true;
-    return touch(Object.assign({}, look, { favorite: nextValue }));
-  });
-  persist();
+  if (!allowWrite(`lookFav:${id}`)) return set.has(id);
+  const nextValue = !set.has(id);
+  if (nextValue) {
+    set.add(id);
+  } else {
+    set.delete(id);
+  }
+  personal.lookFavorites = Array.from(set);
+  persistZone(ZONE_PERSONAL);
   return nextValue;
 }
 
 // 设置搭配封面：本地路径先展示并标记未同步，云端文件 ID 直接视为已同步
 function setLookCover(id, cover) {
-  const data = getData();
+  ensureZones();
+  const zone = findRecordZone('looks', id) || activeZone;
+  const data = getZoneData(zone);
   const value = typeof cover === 'string' ? cover : '';
   const pending = isLocalImagePath(value);
   data.looks = data.looks.map((look) =>
@@ -1510,28 +2041,70 @@ function setLookCover(id, cover) {
         )
       : look
   );
-  persist();
+  persistZone(zone);
 }
 
-// 喜欢在前，组内按 updatedAt 倒序
+// 搭配归属归一：编辑时未传归属则沿用原归属，新建时跟随当前视图
+function resolveLookScope(look, existing, zone) {
+  const raw = look && look.scope;
+  if (raw === 'personal' || raw === 'family' || raw === 'both') return raw;
+  if (existing && (existing.scope === 'personal' || existing.scope === 'family' || existing.scope === 'both')) {
+    return existing.scope;
+  }
+  return zone === ZONE_FAMILY ? 'family' : 'personal';
+}
+
+// 家庭搭配删除仅创建者与管理员；个人搭配本人可删
+function canDeleteLook(look) {
+  if (!look) return false;
+  const inFamily = look.scope !== 'personal' || look._zone === ZONE_FAMILY;
+  if (!inFamily) return true;
+  const membership = getMembership();
+  return membership.familyRole === 'owner' || (!!selfOpenid && look.createdBy === selfOpenid);
+}
+
+// 喜欢在前，组内按 updatedAt 倒序；个人视图额外合成「个人和家庭都显示」的搭配
 function getSortedLooks() {
-  return getData().looks.slice().sort((a, b) => {
-    if (!!a.favorite !== !!b.favorite) {
-      return a.favorite ? -1 : 1;
-    }
-    return (b.updatedAt || 0) - (a.updatedAt || 0);
-  });
+  const favSet = favoriteLookSet();
+  return viewLooks(activeZone)
+    .map((look) => {
+      const decorated = decorateLook(look, favSet);
+      decorated.canDelete = canDeleteLook(look);
+      return decorated;
+    })
+    .sort((a, b) => {
+      if (!!a.favorite !== !!b.favorite) {
+        return a.favorite ? -1 : 1;
+      }
+      return (b.updatedAt || 0) - (a.updatedAt || 0);
+    });
 }
 
 function addLook(look) {
-  const data = getData();
+  ensureZones();
   const cover = typeof look.cover === 'string' ? look.cover : '';
+  const scope = resolveLookScope(look, null, writeZone());
+  const zone = scope === 'personal' ? ZONE_PERSONAL : ZONE_FAMILY;
+  const data = getZoneData(zone);
   const next = touch(
-    Object.assign({ favorite: false, cover: '', syncState: 'synced' }, look, {
+    Object.assign({ cover: '', syncState: 'synced' }, look, {
       cover,
+      scope,
+      createdBy: look.createdBy || selfOpenid || '',
       syncState: isLocalImagePath(cover) ? 'pending' : 'synced'
     })
   );
+  delete next.favorite;
+  // 同一 id 只允许存在于一区：若另一区已有同 id 记录，先移除，避免出现两份
+  const otherZone = zone === ZONE_PERSONAL ? ZONE_FAMILY : ZONE_PERSONAL;
+  const other = getZoneData(otherZone);
+  const movedFromOther = (other.looks || []).some((current) => current.id === next.id);
+  if (movedFromOther) {
+    // 同一 id 已在另一区时先去重，并留墓碑防止云端旧记录合并回来
+    markDeleted('looks', next.id, otherZone);
+    other.looks = other.looks.filter((current) => current.id !== next.id);
+    saveZone(otherZone);
+  }
   // 按 id 幂等：重复保存同一草稿时更新已有记录并保留喜欢状态
   const exists = data.looks.some((current) => current.id === next.id);
   data.looks = exists
@@ -1542,48 +2115,97 @@ function addLook(look) {
                 name: next.name,
                 itemIds: next.itemIds,
                 cover,
+                scope,
+                createdBy: next.createdBy || current.createdBy || '',
                 syncState: next.syncState
               })
             )
           : current
       )
     : [next].concat(data.looks);
-  persist();
+  persistZone(zone);
+  if (movedFromOther) persistZone(otherZone);
 }
 
 function updateLook(look) {
-  const data = getData();
-  data.looks = data.looks.map((current) => {
-    if (current.id !== look.id) return current;
-    const patch = { name: look.name, itemIds: look.itemIds };
-    // 编辑页可同时更新封面，保留原 favorite
-    if (typeof look.cover === 'string') {
-      patch.cover = look.cover;
-      patch.syncState = isLocalImagePath(look.cover) ? 'pending' : 'synced';
+  ensureZones();
+  const sourceZone = findRecordZone('looks', look.id) || activeZone;
+  const source = getZoneData(sourceZone);
+  const existing = source.looks.find((current) => current.id === look.id);
+  if (!existing) return;
+  const desired = resolveLookScope(look, existing, sourceZone);
+  // 归属变更仅创建者与管理员可操作，其他成员保持原归属
+  let scope = desired;
+  if (desired !== (existing.scope || '')) {
+    const membership = getMembership();
+    const canMove =
+      membership.familyRole === 'owner' ||
+      !existing.createdBy ||
+      existing.createdBy === selfOpenid;
+    if (!canMove) {
+      scope = existing.scope || (sourceZone === ZONE_FAMILY ? 'family' : 'personal');
     }
-    return touch(Object.assign({}, current, patch));
-  });
-  persist();
+  }
+  const targetZone = scope === 'personal' ? ZONE_PERSONAL : ZONE_FAMILY;
+  const patch = { name: look.name, itemIds: look.itemIds, scope };
+  // 编辑页可同时更新封面
+  if (typeof look.cover === 'string') {
+    patch.cover = look.cover;
+    patch.syncState = isLocalImagePath(look.cover) ? 'pending' : 'synced';
+  }
+  const updated = touch(Object.assign({}, existing, patch));
+  delete updated.deletedAt;
+  if (targetZone === sourceZone) {
+    source.looks = source.looks.map((current) => (current.id === look.id ? updated : current));
+    persistZone(sourceZone);
+    return;
+  }
+  // 归属变更 = 同一份数据在区内移动，不复制；原区墓碑防止旧记录被云端合并回来
+  markDeleted('looks', look.id, sourceZone);
+  source.looks = source.looks.filter((current) => current.id !== look.id);
+  const target = getZoneData(targetZone);
+  target.looks = target.looks.filter((current) => current.id !== look.id).concat([updated]);
+  persistZone(sourceZone);
+  persistZone(targetZone);
 }
 
 function removeLook(id) {
-  const data = getData();
+  ensureZones();
+  const zone = findRecordZone('looks', id) || activeZone;
+  const data = getZoneData(zone);
   const target = data.looks.find((look) => look.id === id);
-  markDeleted('looks', id);
+  // 家庭搭配删除仅创建者与管理员可执行
+  if (zone === ZONE_FAMILY && target) {
+    const membership = getMembership();
+    const canDelete =
+      membership.familyRole === 'owner' ||
+      !target.createdBy ||
+      target.createdBy === selfOpenid;
+    if (!canDelete) return false;
+  }
+  markDeleted('looks', id, zone);
   data.looks = data.looks.filter((look) => look.id !== id);
-  data.lookFavorites = (data.lookFavorites || []).filter((lookId) => lookId !== id);
-  persist();
+  const personal = getZoneData(ZONE_PERSONAL);
+  const favoriteChanged = (personal.lookFavorites || []).indexOf(id) >= 0;
+  if (favoriteChanged) {
+    personal.lookFavorites = personal.lookFavorites.filter((lookId) => lookId !== id);
+  }
+  persistZone(zone);
+  if (zone !== ZONE_PERSONAL && favoriteChanged) persistZone(ZONE_PERSONAL);
   if (target) {
     enqueueFileCleanup([target.cover]);
     runFileCleanup();
   }
+  return true;
 }
 
 // 整理搭配：移除某个单品 id（含已被删除的悬空 id）
 // 仅整理引用，不改搭配名称与封面；重复调用无副作用
 function removeLookItem(lookId, itemId) {
   if (!lookId || !itemId) return false;
-  const data = getData();
+  ensureZones();
+  const zone = findRecordZone('looks', lookId) || activeZone;
+  const data = getZoneData(zone);
   const look = data.looks.find((current) => current.id === lookId);
   if (!look) return false;
   const ids = look.itemIds || [];
@@ -1592,7 +2214,7 @@ function removeLookItem(lookId, itemId) {
   data.looks = data.looks.map((current) =>
     current.id === lookId ? touch(Object.assign({}, current, { itemIds: nextIds })) : current
   );
-  persist();
+  persistZone(zone);
   return true;
 }
 
@@ -1618,45 +2240,43 @@ function resolveName(list, input, prefix) {
   return { ok: true, name };
 }
 
-// 衣橱名称：去首尾空格，留空自动命名
+// 衣橱名称：去首尾空格，留空自动命名；编号只在当前视图内判重
 function resolveWardrobeName(input) {
-  return resolveName(getData().wardrobes, input, '我的衣橱');
+  return resolveName(getZoneData(writeZone()).wardrobes, input, '我的衣橱');
 }
 
 // 搭配名称：规则同衣橱
 function resolveLookName(input) {
-  return resolveName(getData().looks, input, '我的搭配');
+  return resolveName(viewLooks(activeZone), input, '我的搭配');
 }
 
 // 载入内置示例数据：唯一写入示例数据的入口，写入成功置 demoLoaded
+// 载入内置示例数据：只写个人区，家庭共享数据不受影响
 function loadSampleData() {
   const now = Date.now();
-  cache = {
-    items: sampleClothes.map((item) =>
-      normalizeItem(
-        Object.assign({}, item, { favorite: !!item.favorite, syncState: 'synced', updatedAt: now })
-      )
-    ),
-    wardrobes: sampleWardrobes.map((cabinet) =>
-      normalizeRecord(Object.assign({}, cabinet, { updatedAt: now }))
-    ),
-    looks: [],
-    lookFavorites: [],
-    members: [],
-    profile: normalizeProfile(cache && cache.profile),
-    demoLoaded: true,
-    deleted: createDefaultState().deleted,
-    familyId: cache ? cache.familyId : '',
-    familyRole: cache ? cache.familyRole : '',
-    familyName: cache ? cache.familyName : '',
-    // 示例数据不计入累计录入数，保留原值
-    totalAddedCount: cache ? cache.totalAddedCount : 0,
-    levelNotified: cache ? cache.levelNotified : 0,
-    onboardingDone: cache ? cache.onboardingDone === true : false,
-    updatedAt: now
-  };
-  saveLocal();
-  return persist();
+  const personal = getZoneData(ZONE_PERSONAL);
+  const sampleItems = sampleClothes.map((item) => {
+    const next = normalizeItem(
+      Object.assign({}, item, { favorite: false, syncState: 'synced', updatedAt: now })
+    );
+    delete next.favorite;
+    return next;
+  });
+  const favorites = sampleClothes.filter((item) => item.favorite === true).map((item) => item.id);
+  personal.items = sampleItems;
+  personal.wardrobes = sampleWardrobes.map((cabinet) =>
+    normalizeRecord(Object.assign({}, cabinet, { isShared: false, updatedAt: now }))
+  );
+  personal.looks = [];
+  personal.itemFavorites = Array.from(
+    new Set((personal.itemFavorites || []).concat(favorites))
+  );
+  personal.demoLoaded = true;
+  personal.deleted = createDefaultState().deleted;
+  saveZone(ZONE_PERSONAL);
+  // 示例属于个人内容，载入后切回我的衣橱便于查看
+  if (activeZone !== ZONE_PERSONAL) setActiveZone(ZONE_PERSONAL);
+  return persistZone(ZONE_PERSONAL);
 }
 
 // 内置示例 id：单品 c-1001~c-1013、衣橱 w-1001~w-1003
@@ -1677,16 +2297,16 @@ function isSampleWardrobeId(id) {
 
 // 是否仍存在内置示例数据：设置页据此显示「移除示例数据」入口
 function hasSampleData() {
-  const data = getData();
+  const data = getZoneData(ZONE_PERSONAL);
   return (
     (data.items || []).some((item) => isSampleItemId(item.id)) ||
     (data.wardrobes || []).some((cabinet) => isSampleWardrobeId(cabinet.id))
   );
 }
 
-// 移除示例数据：只删示例单品与示例衣橱，并从搭配 itemIds 移除引用；自建数据一律不动
+// 移除示例数据：只删个人区的示例单品与示例衣橱，自建数据一律不动
 function removeSampleData() {
-  const data = getData();
+  const data = getZoneData(ZONE_PERSONAL);
   const removedItemIds = (data.items || [])
     .filter((item) => isSampleItemId(item.id))
     .map((item) => item.id);
@@ -1695,8 +2315,8 @@ function removeSampleData() {
     isSampleWardrobeId(cabinet.id)
   );
 
-  removedItemIds.forEach((id) => markDeleted('items', id));
-  removedWardrobes.forEach((cabinet) => markDeleted('wardrobes', cabinet.id));
+  removedItemIds.forEach((id) => markDeleted('items', id, ZONE_PERSONAL));
+  removedWardrobes.forEach((cabinet) => markDeleted('wardrobes', cabinet.id, ZONE_PERSONAL));
 
   data.items = (data.items || []).filter((item) => !removedSet.has(item.id));
   data.wardrobes = (data.wardrobes || []).filter(
@@ -1711,31 +2331,39 @@ function removeSampleData() {
       }
       return touch(Object.assign({}, look, { itemIds }));
     });
+    data.itemFavorites = (data.itemFavorites || []).filter((id) => !removedSet.has(id));
   }
   data.demoLoaded = false;
-  persist();
+  persistZone(ZONE_PERSONAL);
   return {
     removedItems: removedItemIds.length,
     removedWardrobes: removedWardrobes.length
   };
 }
 
-// 清空单品、搭配与收藏，保留衣橱和家庭成员
+// 清空个人区的单品、搭配与个人喜欢，保留衣橱与家庭成员
+// 家庭共享数据归家庭所有，不随个人「清空单品」一起清空
 function clearItems() {
-  const data = getData();
+  ensureZones();
+  const zone = ZONE_PERSONAL;
+  const data = getZoneData(zone);
   const files = [];
   (data.items || []).forEach((item) => {
-    markDeleted('items', item.id);
+    markDeleted('items', item.id, zone);
     if (item.image) files.push(item.image);
   });
   (data.looks || []).forEach((look) => {
-    markDeleted('looks', look.id);
+    markDeleted('looks', look.id, zone);
     if (look.cover) files.push(look.cover);
   });
   data.items = [];
   data.looks = [];
-  data.lookFavorites = [];
-  persist();
+  // 喜欢按人独立，始终清理个人区
+  const personal = getZoneData(ZONE_PERSONAL);
+  personal.itemFavorites = [];
+  personal.lookFavorites = [];
+  persistZone(zone);
+  if (zone !== ZONE_PERSONAL) persistZone(ZONE_PERSONAL);
   enqueueFileCleanup(files);
   runFileCleanup();
 }
@@ -1792,8 +2420,12 @@ function sweepOrphanFiles() {
   if (cloudState !== 'ready' || !wx.cloud) {
     return Promise.resolve([]);
   }
+  ensureZones();
   const ledger = loadUploadLedger();
-  const active = new Set(collectCloudFiles(getData()));
+  // 两区共享同一个云存储，引用集合必须合并，否则家庭图片会被误判为孤儿
+  const active = new Set(
+    collectCloudFiles(zones[ZONE_PERSONAL]).concat(collectCloudFiles(zones[ZONE_FAMILY]))
+  );
   const now = Date.now();
   const orphans = [];
   Object.keys(ledger).forEach((fileID) => {
@@ -1822,32 +2454,34 @@ function sweepOrphanFiles() {
   });
 }
 
-// 删除全部数据：本地缓存 + 云端记录 + 云存储文件
+// 删除全部数据：只清理个人数据（本地缓存 + 个人文档 + 个人云文件）
+// 家庭共享数据归家庭所有，不随个人删除全部一起清空
 function clearAll() {
-  const snapshot = cache;
-  const files = snapshot ? collectCloudFiles(snapshot) : [];
+  const snapshot = getZoneData(ZONE_PERSONAL);
+  const files = collectCloudFiles(snapshot);
   // 删除数据不重置引导状态，避免已读用户被再次引导
-  const keepOnboarded = !!(snapshot && snapshot.onboardingDone === true);
+  const keepOnboarded = snapshot.onboardingDone === true;
   // 记录全部 id 墓碑：云端删除失败时，靠墓碑阻止下次启动把旧数据合并回来
   const tombstones = { items: {}, wardrobes: {}, looks: {}, members: {} };
   const now = Date.now();
   ['items', 'wardrobes', 'looks', 'members'].forEach((key) => {
-    (snapshot && snapshot[key] ? snapshot[key] : []).forEach((record) => {
+    (snapshot[key] || []).forEach((record) => {
       if (record && record.id) {
         tombstones[key][record.id] = now;
       }
     });
   });
+  const membership = getMembership();
   const resetLocal = () => {
     try {
       wx.removeStorageSync(STORAGE_KEY);
     } catch (error) {
       console.error('[Wardrobe] 清除本地缓存失败:', error);
     }
-    cache = createDefaultState();
-    cache.onboardingDone = keepOnboarded;
-    cache.deleted = tombstones;
-    saveLocal();
+    zones[ZONE_PERSONAL] = createDefaultState();
+    zones[ZONE_PERSONAL].onboardingDone = keepOnboarded;
+    zones[ZONE_PERSONAL].deleted = tombstones;
+    saveZone(ZONE_PERSONAL);
     // 云文件已随删除全部清理，台账同步清空
     saveUploadLedger({});
   };
@@ -1860,11 +2494,11 @@ function clearAll() {
     if (files.length > 0) {
       tasks.push(deleteCloudFiles(files));
     }
-    if (docId) {
+    if (zoneDocId.personal) {
       tasks.push(
         database
           .collection(COLLECTION)
-          .doc(docId)
+          .doc(zoneDocId.personal)
           .remove()
           .catch((error) => {
             console.error('[Wardrobe] 云端记录删除失败:', error);
@@ -1873,7 +2507,13 @@ function clearAll() {
       );
     }
     return Promise.all(tasks).then(() => {
-      docId = '';
+      zoneDocId.personal = '';
+      // 解散/退出后可能已无家庭，成员信息随个人区重置，家庭区保持原样
+      if (!membership.familyId) {
+        zones[ZONE_PERSONAL].familyId = '';
+        zones[ZONE_PERSONAL].familyRole = '';
+        zones[ZONE_PERSONAL].familyName = '';
+      }
       resetLocal();
       return true;
     });
@@ -1907,78 +2547,154 @@ function submitFeedback(payload, requestId) {
     });
 }
 
-// ---------- 家庭共享 ----------
-// 清空家庭业务数据，保留个人资料、引导状态与累计录入数
-function resetFamilyScopedData() {
-  const data = getData();
-  data.items = [];
-  data.wardrobes = [];
-  data.looks = [];
-  data.lookFavorites = [];
-  data.members = [];
-  data.deleted = createDefaultState().deleted;
-  data.demoLoaded = false;
+// ---------- 家庭共享：双区并存 ----------
+// 清空家庭区（退出/被移除/解散）：个人区完全不受影响
+function clearFamilyZone() {
+  ensureZones();
+  zones[ZONE_FAMILY] = createDefaultState();
+  saveZone(ZONE_FAMILY);
+  if (activeZone === ZONE_FAMILY) {
+    activeZone = ZONE_PERSONAL;
+    try {
+      wx.setStorageSync(ZONE_KEY, ZONE_PERSONAL);
+    } catch (error) {
+      console.error('[Wardrobe] 保存视图失败:', error);
+    }
+  }
 }
 
-// 被移除、主动退出或家庭解散：清空家庭数据回到个人空态
-function resetFamilyState() {
-  resetFamilyScopedData();
-  const data = getData();
-  data.familyId = '';
-  data.familyRole = '';
-  data.familyName = '';
-  saveLocal();
+// 衣橱共享移交：个人区 → 家庭区，同一份数据搬移，不复制
+function moveWardrobeToFamily(id) {
+  ensureZones();
+  const personal = getZoneData(ZONE_PERSONAL);
+  const family = getZoneData(ZONE_FAMILY);
+  const cabinet = (personal.wardrobes || []).find((current) => current.id === id);
+  if (!cabinet) return Promise.resolve(false);
+  const items = (personal.items || []).filter((item) => item.wardrobeId === id);
+  personal.wardrobes = (personal.wardrobes || []).filter((current) => current.id !== id);
+  personal.items = (personal.items || []).filter((item) => item.wardrobeId !== id);
+  const next = touch(
+    Object.assign({}, cabinet, {
+      isShared: true,
+      ownerOpenid: cabinet.ownerOpenid || selfOpenid || '',
+      syncState: isLocalImagePath(cabinet.cover) ? 'pending' : 'synced'
+    })
+  );
+  family.wardrobes = (family.wardrobes || []).filter((current) => current.id !== id).concat([next]);
+  family.items = (family.items || [])
+    .filter((item) => item.wardrobeId !== id)
+    .concat(items.map((item) => touch(Object.assign({}, item))));
+  persistZone(ZONE_PERSONAL);
+  return persistZone(ZONE_FAMILY).then(() => true);
 }
 
-// 拉取家庭数据：成员端由云函数按共享范围过滤后返回
+// 取消共享：家庭区 → 所有者个人区；管理员取消他人共享时仅本地移除家庭区
+function moveWardrobeToPersonal(id, ownerOpenid) {
+  ensureZones();
+  const family = getZoneData(ZONE_FAMILY);
+  const cabinet = (family.wardrobes || []).find((current) => current.id === id);
+  if (!cabinet) return Promise.resolve(false);
+  const items = (family.items || []).filter((item) => item.wardrobeId === id);
+  family.wardrobes = (family.wardrobes || []).filter((current) => current.id !== id);
+  family.items = (family.items || []).filter((item) => item.wardrobeId !== id);
+  const owner = ownerOpenid || cabinet.ownerOpenid || '';
+  const mine = !owner || !selfOpenid || owner === selfOpenid;
+  if (mine) {
+    const personal = getZoneData(ZONE_PERSONAL);
+    const next = touch(Object.assign({}, cabinet, { isShared: false }));
+    personal.wardrobes = (personal.wardrobes || [])
+      .filter((current) => current.id !== id)
+      .concat([next]);
+    personal.items = (personal.items || [])
+      .filter((item) => item.wardrobeId !== id)
+      .concat(items.map((item) => touch(Object.assign({}, item))));
+    persistZone(ZONE_PERSONAL);
+  }
+  return persistZone(ZONE_FAMILY).then(() => true);
+}
+
+// 拉取家庭数据：云函数按角色返回共享数据，个人区资料与累计数不受影响
 function pullFamilyData() {
   return callFamily('pullData').then((data) => {
-    if (!cache) cache = createDefaultState();
-    // 个人资料与等级属于本机用户，不参与家庭共享
-    const localProfile = normalizeProfile(cache.profile);
-    const localLevelNotified = Number(cache.levelNotified) || 0;
-    const localCount = typeof cache.totalAddedCount === 'number' ? cache.totalAddedCount : 0;
+    ensureZones();
+    if (data && data.openid) selfOpenid = data.openid;
+    if (data && data.personalDocId) zoneDocId.personal = data.personalDocId;
     const remote = normalizeState((data && data.state) || {});
-    remote.familyId = (data && data.familyId) || (cache && cache.familyId) || '';
-    remote.familyRole = (data && data.role) || (cache && cache.familyRole) || '';
-    remote.familyName = (data && data.familyName) || (cache && cache.familyName) || '';
-    const merged = mergeStates(cache, remote);
-    cache = merged.state;
-    cache.familyId = remote.familyId;
-    cache.familyRole = remote.familyRole;
-    cache.familyName = remote.familyName;
-    cache.profile = localProfile;
-    cache.levelNotified = localLevelNotified;
-    cache.totalAddedCount = Math.max(localCount, Number(data && data.ownCount) || 0);
-    saveLocal();
-    return merged.dirty ? pushToFamily() : true;
+    const membership = {
+      familyId: (data && data.familyId) || getMembership().familyId || '',
+      familyRole: (data && data.role) || getMembership().familyRole || '',
+      familyName: (data && data.familyName) || getMembership().familyName || ''
+    };
+    const family = zones[ZONE_FAMILY];
+    // 本次拉取前可见、拉取后不再共享的衣橱，用于成员端下次进入时提示
+    const previous = (family.wardrobes || []).filter((cabinet) => cabinet.isShared === true);
+    let dirty = false;
+    if (!hasData(family) && !hasTombstones(family)) {
+      remote.familyId = membership.familyId;
+      remote.familyRole = membership.familyRole;
+      remote.familyName = membership.familyName;
+      remote.profile = createDefaultState().profile;
+      zones[ZONE_FAMILY] = remote;
+    } else {
+      const merged = mergeStates(family, remote);
+      const next = merged.state;
+      next.familyId = membership.familyId;
+      next.familyRole = membership.familyRole;
+      next.familyName = membership.familyName;
+      next.profile = family.profile || createDefaultState().profile;
+      zones[ZONE_FAMILY] = next;
+      dirty = merged.dirty;
+    }
+    saveZone(ZONE_FAMILY);
+    if (previous.length && selfOpenid) {
+      const nextIds = new Set((zones[ZONE_FAMILY].wardrobes || []).map((cabinet) => cabinet.id));
+      previous.forEach((cabinet) => {
+        if (nextIds.has(cabinet.id)) return;
+        // 自己主动取消共享不需要提示自己
+        if (cabinet.ownerOpenid && cabinet.ownerOpenid === selfOpenid) return;
+        unsharedNotices.push(cabinet.name || '衣橱');
+      });
+    }
+    // 个人累计数只按本人快照提升，不采用家庭文档聚合值
+    const personal = getZoneData(ZONE_PERSONAL);
+    const ownCount = Number(data && data.ownCount) || 0;
+    if (ownCount > (Number(personal.totalAddedCount) || 0)) {
+      personal.totalAddedCount = ownCount;
+      saveZone(ZONE_PERSONAL);
+    }
+    return dirty ? persistZone(ZONE_FAMILY).then(() => true) : true;
   });
 }
 
-// 冷启动后台校验成员关系：被移除或家庭已解散时回到个人空态
+// 冷启动后台校验成员关系：被移除或家庭已解散时清空家庭区，个人区立即可用
 function syncFamilyMembership() {
   if (cloudState !== 'ready' || !wx.cloud) return Promise.resolve(null);
   return callFamily('getFamily')
     .then((data) => {
+      ensureZones();
+      if (data && data.openid) selfOpenid = data.openid;
       const family = data && data.family;
       if (!family) {
-        if (cache.familyId) resetFamilyState();
+        if (hasFamily() || hasData(zones[ZONE_FAMILY])) {
+          clearFamilyZone();
+        }
         return null;
       }
-      const joinedElsewhere = !cache.familyId;
-      const roleChanged = family.role !== cache.familyRole;
-      cache.familyId = family.familyId;
-      cache.familyRole = family.role || '';
-      cache.familyName = family.name || '';
-      saveLocal();
-      // 在另一台设备加入家庭：成员端先清空个人数据，再拉取共享内容
-      if (joinedElsewhere && family.role === 'member') {
-        resetFamilyScopedData();
-        saveLocal();
-      }
-      if (joinedElsewhere || roleChanged) {
-        return pullFamilyData();
-      }
+      const membership = getMembership();
+      const joinedElsewhere = !membership.familyId;
+      const changed =
+        joinedElsewhere ||
+        (family.role || '') !== membership.familyRole ||
+        (family.name || '') !== membership.familyName ||
+        family.familyId !== membership.familyId;
+      const target = zones[ZONE_FAMILY];
+      target.familyId = family.familyId;
+      target.familyRole = family.role || '';
+      target.familyName = family.name || '';
+      saveZone(ZONE_FAMILY);
+      // 在另一台设备加入家庭：默认切到家庭视图，个人数据不动
+      if (joinedElsewhere) setActiveZone(ZONE_FAMILY);
+      if (changed) return pullFamilyData();
       return null;
     })
     .catch((error) => {
@@ -2004,38 +2720,44 @@ function previewFamily(code) {
   }));
 }
 
-// 创建家庭：现有个人数据整体成为家庭数据
+// 创建家庭：个人衣橱保持原样，家庭区从空开始
 function createFamily(name) {
-  return callFamily('create', { name, profile: getData().profile }).then((data) => {
+  return callFamily('create', { name, profile: getZoneData(ZONE_PERSONAL).profile }).then((data) => {
     const family = data && data.family;
-    if (!cache) cache = createDefaultState();
-    cache.familyId = family.familyId;
-    cache.familyRole = 'owner';
-    cache.familyName = family.name;
-    saveLocal();
+    const target = createDefaultState();
+    target.familyId = family.familyId;
+    target.familyRole = 'owner';
+    target.familyName = family.name;
+    zones[ZONE_FAMILY] = target;
+    saveZone(ZONE_FAMILY);
+    setActiveZone(ZONE_FAMILY);
     return pullFamilyData().then(() => family);
   });
 }
 
-// 加入家庭：清空本机个人数据，仅展示共享内容
+// 加入家庭：个人衣橱保留在「我的衣橱」，家庭视图只展示共享内容
 function joinFamily(code) {
-  return callFamily('join', { code, profile: getData().profile }).then((data) => {
+  return callFamily('join', { code, profile: getZoneData(ZONE_PERSONAL).profile }).then((data) => {
     const family = data && data.family;
-    resetFamilyScopedData();
-    cache.familyId = family.familyId;
-    cache.familyRole = 'member';
-    cache.familyName = family.name;
-    saveLocal();
+    const target = createDefaultState();
+    target.familyId = family.familyId;
+    target.familyRole = 'member';
+    target.familyName = family.name;
+    zones[ZONE_FAMILY] = target;
+    saveZone(ZONE_FAMILY);
+    setActiveZone(ZONE_FAMILY);
     return pullFamilyData().then(() => family);
   });
 }
 
 function leaveFamily() {
   return callFamily('leave').then((data) => {
-    resetFamilyState();
-    // 绑定回个人数据文档，后续写入不再新建重复记录
-    if (data && data.dataDocId) docId = data.dataDocId;
-    return true;
+    if (data && data.dataDocId) zoneDocId.personal = data.dataDocId;
+    clearFamilyZone();
+    // 退出后「个人和家庭都显示」的搭配已迁回个人文档，立即刷新个人数据
+    return pullPersonalData()
+      .catch(() => false)
+      .then(() => true);
   });
 }
 
@@ -2043,15 +2765,14 @@ function removeFamilyMember(openid) {
   return callFamily('removeMember', { openid }).then(() => true);
 }
 
-// 解散家庭：数据归管理员个人所有，其他成员下次进入时回到空态
+// 解散家庭：家庭数据归管理员个人所有，其他成员下次进入时回到个人视图
 function dissolveFamily() {
   return callFamily('dissolve').then((data) => {
-    cache.familyId = '';
-    cache.familyRole = '';
-    cache.familyName = '';
-    if (data && data.dataDocId) docId = data.dataDocId;
-    saveLocal();
-    return true;
+    if (data && data.dataDocId) zoneDocId.personal = data.dataDocId;
+    clearFamilyZone();
+    return pullPersonalData()
+      .catch(() => false)
+      .then(() => true);
   });
 }
 
@@ -2059,30 +2780,32 @@ function refreshFamilyInvite() {
   return callFamily('invite').then((data) => data && data.invite);
 }
 
-// 共享开关：家庭模式下仅经云函数，服务端校验管理员身份
+// 共享开关：管理员或衣橱所有者可操作，服务端执行原子移交
 function toggleFamilyShare(id) {
-  const data = getData();
-  const cabinet = data.wardrobes.find((current) => current.id === id);
+  ensureZones();
+  const zone = findRecordZone('wardrobes', id) || activeZone;
+  const cabinet = zone
+    ? getZoneData(zone).wardrobes.find((current) => current.id === id)
+    : null;
   if (!cabinet) return Promise.reject(new Error('衣橱不存在'));
   const next = cabinet.isShared !== true;
   if (!allowWrite(`share:${id}`)) return Promise.resolve(!next);
-  return callFamily('toggleShare', { wardrobeId: id, isShared: next }).then(() => {
-    data.wardrobes = data.wardrobes.map((current) =>
-      current.id === id ? touch(Object.assign({}, current, { isShared: next })) : current
-    );
-    saveLocal();
-    return next;
-  });
+  return callFamily('toggleShare', { wardrobeId: id, isShared: next })
+    .then((data) => {
+      if (next) return moveWardrobeToFamily(id);
+      return moveWardrobeToPersonal(id, data && data.ownerOpenid);
+    })
+    .then(() => next);
 }
 
 // ---------- 等级成长 ----------
-// 记录已提示的最高等级：同一等级只提示一次
+// 记录已提示的最高等级：同一等级只提示一次；等级与累计数始终按个人
 function markLevelNotified(level) {
-  const data = getData();
+  const data = getZoneData(ZONE_PERSONAL);
   const value = Number(level) || 0;
   if (value <= (Number(data.levelNotified) || 0)) return false;
   data.levelNotified = value;
-  persist();
+  persistZone(ZONE_PERSONAL);
   return true;
 }
 
@@ -2093,6 +2816,19 @@ module.exports = {
   completeOnboarding,
   isLocalImagePath,
   getState,
+  getViewState,
+  getActiveZone,
+  setActiveZone,
+  hasFamily,
+  getMembership,
+  consumeUnsharedNotices,
+  getRecordZone,
+  getLookPickerItems,
+  canChangeLookScope,
+  canDeleteLook,
+  getPersonalOverview,
+  getFamilyZoneState,
+  getAllFavoriteItems,
   setProfile,
   getSortedItems,
   addItem,
@@ -2101,10 +2837,15 @@ module.exports = {
   toggleFavorite,
   moveItem,
   getCabinet,
+  getItem,
+  getZoneWardrobes,
+  getZoneItems,
+  getLooksByItem,
   addCabinet,
   updateCabinet,
   getTransferTarget,
   removeWardrobe,
+  canToggleWardrobeShare,
   toggleCabinetShare,
   batchMove,
   batchRemove,

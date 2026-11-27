@@ -27,7 +27,8 @@ Page({
   },
 
   onLoad() {
-    const profile = store.getState().profile || {};
+    // 资料始终属于个人区，家庭视图下同样展示本人资料
+    const profile = store.getPersonalOverview().profile || {};
     const nickname = profile.nickname || '衣橱主人';
     this.setData({
       avatar: profile.avatar || DEFAULT_AVATAR,

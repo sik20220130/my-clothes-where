@@ -20,6 +20,19 @@
       </block>
     </view>
 
+    <view class="zoneSwitch" wx:if="{{hasFamily && !batchMode}}">
+      <view
+        class="zoneTab {{activeZone === 'personal' ? 'zoneTabActive' : ''}}"
+        data-zone="personal"
+        bindtap="switchZone"
+      >我的衣橱</view>
+      <view
+        class="zoneTab {{activeZone === 'family' ? 'zoneTabActive' : ''}}"
+        data-zone="family"
+        bindtap="switchZone"
+      >家庭衣橱</view>
+    </view>
+
     <scroll-view class="cabinetScroll" scroll-x>
         <view
           class="cabinetCard allCard {{activeCabinet === 'all' ? 'cabinetCardActive' : ''}}"
@@ -101,7 +114,25 @@
 
   <block wx:else>
     <empty-state
-      wx:if="{{items.length === 0}}"
+      wx:if="{{activeZone === 'family' && wardrobes.length === 0}}"
+      illustration="wardrobe-empty"
+      title="家庭衣橱"
+      description="家人还没有共享衣橱"
+      action-text="新建衣橱"
+      bind:action="goCreateWardrobe"
+    />
+
+    <empty-state
+      wx:elif="{{activeZone === 'personal' && hasFamily && wardrobes.length === 0}}"
+      illustration="wardrobe-empty"
+      title="还没有自己的衣橱"
+      description="点击新建"
+      action-text="新建衣橱"
+      bind:action="goCreateWardrobe"
+    />
+
+    <empty-state
+      wx:elif="{{items.length === 0}}"
       illustration="wardrobe-empty"
       title="衣橱还是空的"
       description="拍下第一件衣服，开始建立你的数字衣橱。"
@@ -127,7 +158,11 @@
       bind:action="resetFilter"
     />
 
-    <view class="sampleBtn" wx:if="{{items.length === 0}}" bindtap="handleLoadSample">
+    <view
+      class="sampleBtn"
+      wx:if="{{items.length === 0 && activeZone === 'personal'}}"
+      bindtap="handleLoadSample"
+    >
       <text class="sampleBtnText">载入示例数据</text>
     </view>
   </block>

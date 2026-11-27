@@ -13,7 +13,9 @@ Page({
     syncFailed: false,
     syncing: false,
     // 同步状态属于 1.1，仅白名单用户可见
-    whitelisted: cachedAccess.whitelisted
+    whitelisted: cachedAccess.whitelisted,
+    hasFamily: false,
+    activeZone: 'personal'
   },
 
   onShow() {
@@ -36,22 +38,35 @@ Page({
   },
 
   refresh() {
-    const items = store.getSortedItems();
+    const state = store.getState();
+    // 封面解析覆盖两区单品，家庭搭配引用本人个人单品时也能取到图
+    const items = store.getLookPickerItems();
     const lookCards = store.getSortedLooks().map((look) => ({
       id: look.id,
       name: look.name,
       favorite: look.favorite === true,
       cover: pickLookCover(look, items),
       itemCount: countLookItems(look, items).validCount,
-      syncState: look.syncState
+      syncState: look.syncState,
+      canDelete: look.canDelete !== false
     }));
 
     this.setData({
       lookCards,
+      activeZone: state.activeZone || 'personal',
+      hasFamily: state.hasFamily === true,
       itemCount: items.length,
       canBuild: items.length >= 2,
       syncFailed: this.data.whitelisted && store.getSyncStatus().state === 'failed'
     });
+  },
+
+  // 与衣橱页共用全局视图，任一处切换全站同步
+  switchZone(event) {
+    const zone = event.currentTarget.dataset.zone;
+    if (!this.data.hasFamily || zone === this.data.activeZone) return;
+    store.setActiveZone(zone);
+    this.refresh();
   },
 
   // 同步失败横幅：手动重试一次，成功后横幅消失

@@ -69,15 +69,62 @@ async function findFamilyData(familyId) {
   return (res.data && res.data[0]) || null;
 }
 
-// 个人数据文档：用于退出/解散后让客户端继续写回同一条记录，避免产生重复文档
+// 个人数据文档：只认未绑定家庭的文档，家庭文档带 familyId 视为共享数据
 async function findPersonalData(openid) {
   const res = await db
     .collection(DATA)
     .where({ _openid: openid })
     .orderBy('updatedAt', 'desc')
-    .limit(1)
+    .limit(10)
     .get();
-  return (res.data && res.data[0]) || null;
+  const list = res.data || [];
+  return list.find((doc) => !doc.familyId) || null;
+}
+
+// 个人文档兜底结构：取消共享/退出迁移时若对方还没有个人文档则新建
+function defaultPersonalDoc(openid, now) {
+  return {
+    _openid: openid,
+    items: [],
+    wardrobes: [],
+    looks: [],
+    lookFavorites: [],
+    itemFavorites: [],
+    members: [],
+    profile: { nickname: DEFAULT_NICKNAME, avatar: '', updatedAt: 0 },
+    demoLoaded: false,
+    deleted: { items: {}, wardrobes: {}, looks: {}, members: {} },
+    totalAddedCount: 0,
+    levelNotified: 0,
+    onboardingDone: false,
+    createdAt: now,
+    updatedAt: now
+  };
+}
+
+async function ensurePersonalDoc(openid) {
+  const existing = await findPersonalData(openid);
+  if (existing) return existing;
+  const now = Date.now();
+  const data = defaultPersonalDoc(openid, now);
+  const res = await db.collection(DATA).add({ data });
+  return Object.assign({ _id: res._id }, data);
+}
+
+// 按 id 合并记录，updatedAt 较新者覆盖，不产生重复
+function upsertRecords(existing, incoming) {
+  const map = new Map();
+  (existing || []).forEach((record) => {
+    if (record && record.id) map.set(record.id, record);
+  });
+  (incoming || []).forEach((record) => {
+    if (!record || !record.id) return;
+    const old = map.get(record.id);
+    if (!old || (Number(record.updatedAt) || 0) >= (Number(old.updatedAt) || 0)) {
+      map.set(record.id, record);
+    }
+  });
+  return Array.from(map.values());
 }
 
 function memberOf(family, openid) {
@@ -132,6 +179,7 @@ function mergeTombstones(a, b) {
 }
 
 // 按 id 合并：取 updatedAt 较新；更晚的 deletedAt 作为墓碑并剔除
+// 记录比墓碑更新时视为重新保存（如搭配改归属），允许恢复
 function mergeList(existing, incoming, tombstones) {
   const map = new Map();
   (existing || []).forEach((record) => {
@@ -144,9 +192,11 @@ function mergeList(existing, incoming, tombstones) {
       map.set(record.id, record);
     }
   });
-  return Array.from(map.values()).filter(
-    (record) => !(Number(record.deletedAt) || 0) && !tombstones[record.id]
-  );
+  return Array.from(map.values()).filter((record) => {
+    if (Number(record.deletedAt) || 0) return false;
+    const at = Number(tombstones && tombstones[record.id]) || 0;
+    return !at || (Number(record.updatedAt) || 0) > at;
+  });
 }
 
 function emptyState(family) {
@@ -169,16 +219,12 @@ function emptyState(family) {
   };
 }
 
-// 成员端只返回共享衣橱及其单品，以及引用单品全部在共享衣橱内的搭配
+// 家庭数据只包含已共享衣橱；搭配除「个人搭配」外全部返回，允许引用个人单品
 function filterForMember(doc) {
   const shared = (doc.wardrobes || []).filter((cabinet) => cabinet.isShared === true);
   const sharedIds = new Set(shared.map((cabinet) => cabinet.id));
   const items = (doc.items || []).filter((item) => sharedIds.has(item.wardrobeId));
-  const itemIds = new Set(items.map((item) => item.id));
-  const looks = (doc.looks || []).filter((look) => {
-    const ids = look.itemIds || [];
-    return ids.length > 0 && ids.every((id) => itemIds.has(id));
-  });
+  const looks = (doc.looks || []).filter((look) => look && look.scope !== 'personal');
   return Object.assign({}, doc, { wardrobes: shared, items, looks, members: [] });
 }
 
@@ -206,14 +252,8 @@ async function create(openid, payload) {
   const now = Date.now();
   const familyId = genFamilyId();
   const profile = profileOf(payload);
-  // 创建者的个人数据整体绑定为家庭数据，个人累计数沿用原值
-  const personalRes = await db
-    .collection(DATA)
-    .where({ _openid: openid })
-    .orderBy('updatedAt', 'desc')
-    .limit(1)
-    .get();
-  const personal = personalRes.data && personalRes.data[0];
+  // 双区并存：创建家庭不接管个人文档，个人衣橱原样保留在「我的衣橱」
+  const personal = await findPersonalData(openid);
   const ownCount = Number(personal && personal.totalAddedCount) || 0;
   const family = {
     familyId,
@@ -236,20 +276,8 @@ async function create(openid, payload) {
   };
   // _id 由 set 的文档 id 决定，不能出现在 data 内
   await db.collection(FAMILIES).doc(familyId).set({ data: family });
-  if (personal) {
-    await db
-      .collection(DATA)
-      .doc(personal._id)
-      .update({ data: { familyId, updatedAt: now } });
-  } else {
-    await db.collection(DATA).add({
-      data: Object.assign({}, emptyState({ familyId, name }), {
-        _openid: openid,
-        familyId,
-        createdAt: now
-      })
-    });
-  }
+  // 家庭数据文档从空开始，个人数据不迁移
+  await ensureFamilyData(family);
   return ok({ family: publicFamily(Object.assign({ _id: familyId }, family), openid) });
 }
 
@@ -304,19 +332,57 @@ async function join(openid, payload) {
   return ok({ family: publicFamily(family, openid) });
 }
 
+// 退出/被移除时把「个人和家庭都显示」的搭配迁回本人个人文档
+async function moveBothLooksToPersonal(family, openid) {
+  const familyDoc = await findFamilyData(family.familyId);
+  if (!familyDoc) {
+    const personal = await findPersonalData(openid);
+    return (personal && personal._id) || '';
+  }
+  const looks = familyDoc.looks || [];
+  const both = looks.filter(
+    (look) => look && look.scope === 'both' && look.createdBy === openid
+  );
+  if (!both.length) {
+    const personal = await findPersonalData(openid);
+    return (personal && personal._id) || '';
+  }
+  const now = Date.now();
+  const personal = await ensurePersonalDoc(openid);
+  const migrated = both.map((look) =>
+    Object.assign({}, look, { scope: 'personal', updatedAt: now })
+  );
+  await db
+    .collection(DATA)
+    .doc(personal._id)
+    .update({
+      data: { looks: upsertRecords(personal.looks, migrated), updatedAt: now }
+    });
+  await db
+    .collection(DATA)
+    .doc(familyDoc._id)
+    .update({
+      data: {
+        looks: looks.filter((look) => both.indexOf(look) < 0),
+        updatedAt: now
+      }
+    });
+  return personal._id;
+}
+
 async function leave(openid) {
   const family = await findFamilyByOpenid(openid);
   if (!family) return fail('NOT_IN_FAMILY', '你还没有加入家庭');
   if (family.ownerOpenid === openid) {
     return fail('OWNER_CANNOT_LEAVE', '管理员需解散家庭后才能退出');
   }
+  const dataDocId = await moveBothLooksToPersonal(family, openid);
   const members = (family.members || []).filter((member) => member.openid !== openid);
   await db
     .collection(FAMILIES)
     .doc(family._id)
     .update({ data: { members, updatedAt: Date.now() } });
-  const personal = await findPersonalData(openid);
-  return ok({ familyId: family.familyId, dataDocId: (personal && personal._id) || '' });
+  return ok({ familyId: family.familyId, dataDocId });
 }
 
 async function removeMember(openid, payload) {
@@ -326,6 +392,8 @@ async function removeMember(openid, payload) {
   const target = text(payload && payload.openid, 64);
   if (!target || target === openid) return fail('INVALID_TARGET', '请选择要移除的成员');
   if (!memberOf(family, target)) return fail('NOT_MEMBER', '该成员不在家庭中');
+  // 先迁移该成员的「个人和家庭都显示」搭配，再移除成员
+  await moveBothLooksToPersonal(family, target);
   const members = (family.members || []).filter((member) => member.openid !== target);
   await db
     .collection(FAMILIES)
@@ -334,46 +402,198 @@ async function removeMember(openid, payload) {
   return ok({ family: publicFamily(family, openid) });
 }
 
+// 解散：家庭共享数据整体并入管理员个人文档，随后删除家庭数据文档
 async function dissolve(openid) {
   const family = await findFamilyByOpenid(openid);
   if (!family) return fail('NOT_IN_FAMILY', '你还没有加入家庭');
   if (family.ownerOpenid !== openid) return fail('NO_PERMISSION', '仅管理员可解散家庭');
   const doc = await findFamilyData(family.familyId);
+  const personal = await ensurePersonalDoc(openid);
   if (doc) {
-    // 家庭数据归管理员个人所有
-    await db
-      .collection(DATA)
-      .doc(doc._id)
-      .update({ data: { familyId: '', updatedAt: Date.now() } });
+    const now = Date.now();
+    const wardrobes = upsertRecords(
+      personal.wardrobes,
+      (doc.wardrobes || []).map((cabinet) =>
+        Object.assign({}, cabinet, { isShared: false, updatedAt: now })
+      )
+    );
+    const items = upsertRecords(
+      personal.items,
+      (doc.items || []).map((item) => Object.assign({}, item, { updatedAt: now }))
+    );
+    const looks = upsertRecords(
+      personal.looks,
+      (doc.looks || [])
+        .filter((look) => look && look.scope !== 'personal')
+        .map((look) =>
+          Object.assign({}, look, { scope: 'personal', updatedAt: now })
+        )
+    );
+    const transaction = await db.startTransaction();
+    try {
+      await transaction
+        .collection(DATA)
+        .doc(personal._id)
+        .update({ data: { wardrobes, items, looks, updatedAt: now } });
+      await transaction.collection(DATA).doc(doc._id).remove();
+      await transaction.commit();
+    } catch (error) {
+      try {
+        await transaction.rollback();
+      } catch (rollbackError) {
+        console.error('[Family] 解散回滚失败:', rollbackError);
+      }
+      console.error('[Family] 解散合并失败:', error);
+      return fail('TRANSFER_FAILED', '解散失败，请稍后重试');
+    }
   }
   await db.collection(FAMILIES).doc(family._id).remove();
-  return ok({ familyId: family.familyId, dataDocId: (doc && doc._id) || '' });
+  return ok({ familyId: family.familyId, dataDocId: personal._id });
 }
 
+// 共享 / 取消共享：衣橱与单品在个人文档与家庭文档之间原子移交，不产生副本
+async function shareWardrobe(family, openid, wardrobeId, now) {
+  const personal = await findPersonalData(openid);
+  if (!personal) return fail('WARDROBE_NOT_FOUND', '衣橱不存在');
+  if (!(personal.wardrobes || []).some((cabinet) => cabinet.id === wardrobeId)) {
+    return fail('WARDROBE_NOT_FOUND', '衣橱不存在');
+  }
+  const familyDoc = await ensureFamilyData(family);
+  const transaction = await db.startTransaction();
+  try {
+    const personalSnap = await transaction.collection(DATA).doc(personal._id).get();
+    const personalDoc = personalSnap.data || {};
+    const cabinet = (personalDoc.wardrobes || []).find((item) => item.id === wardrobeId);
+    if (!cabinet) {
+      await transaction.rollback();
+      return fail('WARDROBE_NOT_FOUND', '衣橱不存在');
+    }
+    const familySnap = await transaction.collection(DATA).doc(familyDoc._id).get();
+    const familyDocData = familySnap.data || {};
+    const movedCabinet = Object.assign({}, cabinet, {
+      isShared: true,
+      ownerOpenid: openid,
+      updatedAt: now
+    });
+    const movedItems = (personalDoc.items || [])
+      .filter((item) => item.wardrobeId === wardrobeId)
+      .map((item) => Object.assign({}, item, { updatedAt: now }));
+    await transaction
+      .collection(DATA)
+      .doc(personal._id)
+      .update({
+        data: {
+          wardrobes: (personalDoc.wardrobes || []).filter((item) => item.id !== wardrobeId),
+          items: (personalDoc.items || []).filter((item) => item.wardrobeId !== wardrobeId),
+          updatedAt: now
+        }
+      });
+    await transaction
+      .collection(DATA)
+      .doc(familyDoc._id)
+      .update({
+        data: {
+          wardrobes: (familyDocData.wardrobes || [])
+            .filter((item) => item.id !== wardrobeId)
+            .concat([movedCabinet]),
+          items: (familyDocData.items || [])
+            .filter((item) => item.wardrobeId !== wardrobeId)
+            .concat(movedItems),
+          updatedAt: now
+        }
+      });
+    await transaction.commit();
+    return ok({ wardrobeId, isShared: true, ownerOpenid: openid });
+  } catch (error) {
+    try {
+      await transaction.rollback();
+    } catch (rollbackError) {
+      console.error('[Family] 共享回滚失败:', rollbackError);
+    }
+    console.error('[Family] 共享移交失败:', error);
+    return fail('TRANSFER_FAILED', '共享失败，请稍后重试');
+  }
+}
+
+async function unshareWardrobe(family, openid, wardrobeId, now) {
+  const familyDoc = await findFamilyData(family.familyId);
+  if (!familyDoc) return fail('NO_DATA', '家庭数据不存在');
+  const cabinet = (familyDoc.wardrobes || []).find((item) => item.id === wardrobeId);
+  if (!cabinet) return fail('WARDROBE_NOT_FOUND', '衣橱不存在');
+  const ownerOpenid = cabinet.ownerOpenid || family.ownerOpenid;
+  if (ownerOpenid !== openid && family.ownerOpenid !== openid) {
+    return fail('NO_PERMISSION', '无权取消该衣橱共享');
+  }
+  const personal = await ensurePersonalDoc(ownerOpenid);
+  const transaction = await db.startTransaction();
+  try {
+    const familySnap = await transaction.collection(DATA).doc(familyDoc._id).get();
+    const familyDocData = familySnap.data || {};
+    const current = (familyDocData.wardrobes || []).find((item) => item.id === wardrobeId);
+    if (!current) {
+      await transaction.rollback();
+      return fail('WARDROBE_NOT_FOUND', '衣橱不存在');
+    }
+    const personalSnap = await transaction.collection(DATA).doc(personal._id).get();
+    const personalDoc = personalSnap.data || {};
+    const movedCabinet = Object.assign({}, current, { isShared: false, updatedAt: now });
+    const movedItems = (familyDocData.items || [])
+      .filter((item) => item.wardrobeId === wardrobeId)
+      .map((item) => Object.assign({}, item, { updatedAt: now }));
+    await transaction
+      .collection(DATA)
+      .doc(personal._id)
+      .update({
+        data: {
+          wardrobes: (personalDoc.wardrobes || [])
+            .filter((item) => item.id !== wardrobeId)
+            .concat([movedCabinet]),
+          items: (personalDoc.items || [])
+            .filter((item) => item.wardrobeId !== wardrobeId)
+            .concat(movedItems),
+          updatedAt: now
+        }
+      });
+    await transaction
+      .collection(DATA)
+      .doc(familyDoc._id)
+      .update({
+        data: {
+          wardrobes: (familyDocData.wardrobes || []).filter((item) => item.id !== wardrobeId),
+          items: (familyDocData.items || []).filter((item) => item.wardrobeId !== wardrobeId),
+          updatedAt: now
+        }
+      });
+    await transaction.commit();
+    return ok({ wardrobeId, isShared: false, ownerOpenid, dataDocId: personal._id });
+  } catch (error) {
+    try {
+      await transaction.rollback();
+    } catch (rollbackError) {
+      console.error('[Family] 取消共享回滚失败:', rollbackError);
+    }
+    console.error('[Family] 取消共享移交失败:', error);
+    return fail('TRANSFER_FAILED', '取消共享失败，请稍后重试');
+  }
+}
+
+// 共享开关权限：管理员可操作任意衣橱，普通成员仅能操作自己共享的衣橱
 async function toggleShare(openid, payload) {
   const family = await findFamilyByOpenid(openid);
   if (!family) return fail('NOT_IN_FAMILY', '你还没有加入家庭');
-  if (family.ownerOpenid !== openid) return fail('NO_PERMISSION', '仅管理员可设置共享衣橱');
   const wardrobeId = text(payload && payload.wardrobeId, 64);
+  if (!wardrobeId) return fail('WARDROBE_NOT_FOUND', '衣橱不存在');
   const isShared = payload && payload.isShared === true;
-  const doc = await findFamilyData(family.familyId);
-  if (!doc) return fail('NO_DATA', '家庭数据不存在');
-  const wardrobes = (doc.wardrobes || []).map((cabinet) =>
-    cabinet.id === wardrobeId
-      ? Object.assign({}, cabinet, { isShared, updatedAt: Date.now() })
-      : cabinet
-  );
-  await db
-    .collection(DATA)
-    .doc(doc._id)
-    .update({ data: { wardrobes, updatedAt: Date.now() } });
-  return ok({ wardrobeId, isShared });
+  const now = Date.now();
+  return isShared
+    ? shareWardrobe(family, openid, wardrobeId, now)
+    : unshareWardrobe(family, openid, wardrobeId, now);
 }
 
 async function getFamily(openid) {
   const family = await findFamilyByOpenid(openid);
-  if (!family) return ok({ family: null });
-  return ok({ family: publicFamily(family, openid) });
+  if (!family) return ok({ openid, family: null });
+  return ok({ openid, family: publicFamily(family, openid) });
 }
 
 // 加入前预览：只回家庭名称与人数，不写入任何数据
@@ -398,14 +618,16 @@ async function pullData(openid) {
   if (!family) return fail('NOT_IN_FAMILY', '你还没有加入家庭');
   const self = memberOf(family, openid);
   const doc = await ensureFamilyData(family);
-  const state = self && self.role === 'member' ? filterForMember(doc) : doc;
+  const personal = await findPersonalData(openid);
   return ok({
     familyId: family.familyId,
     familyName: family.name,
     role: (self && self.role) || '',
+    openid,
+    personalDocId: (personal && personal._id) || '',
     // 个人累计录入数取自成员快照，避免共享文档最大值污染个人等级
     ownCount: Number(self && self.totalAddedCount) || 0,
-    state
+    state: filterForMember(doc)
   });
 }
 
@@ -413,77 +635,100 @@ async function pushData(openid, payload) {
   const family = await findFamilyByOpenid(openid);
   if (!family) return fail('NOT_IN_FAMILY', '你还没有加入家庭');
   const self = memberOf(family, openid);
-  const role = (self && self.role) || '';
+  const isOwner = (self && self.role === 'owner') || family.ownerOpenid === openid;
   const incoming = (payload && payload.state) || {};
   const doc = await ensureFamilyData(family);
   const now = Date.now();
 
-  // 成员不得删除衣橱（衣橱归属与共享范围由管理员统一管理）
-  let incomingDeleted = incoming.deleted || {};
-  if (role !== 'owner') {
-    incomingDeleted = Object.assign({}, incomingDeleted, { wardrobes: {} });
+  const currentWardrobes = doc.wardrobes || [];
+  const currentLooks = doc.looks || [];
+  const wardrobeMap = new Map(currentWardrobes.map((cabinet) => [cabinet.id, cabinet]));
+  const lookMap = new Map(currentLooks.map((look) => [look.id, look]));
+
+  // 删除授权：衣橱仅管理员；搭配仅创建者与管理员；单品全员可删
+  const incomingDeleted = incoming.deleted || {};
+  const deletedWardrobes = {};
+  if (isOwner) {
+    Object.assign(deletedWardrobes, incomingDeleted.wardrobes || {});
   }
-  const tombstones = mergeTombstones(doc.deleted, incomingDeleted);
+  const deletedLooks = {};
+  Object.keys(incomingDeleted.looks || {}).forEach((id) => {
+    const look = lookMap.get(id);
+    if (!look) return;
+    if (isOwner || (look.createdBy && look.createdBy === openid)) {
+      deletedLooks[id] = incomingDeleted.looks[id];
+    }
+  });
+  const tombstones = mergeTombstones(doc.deleted, {
+    items: incomingDeleted.items || {},
+    wardrobes: deletedWardrobes,
+    looks: deletedLooks,
+    members: {}
+  });
 
-  let incomingWardrobes = Array.isArray(incoming.wardrobes) ? incoming.wardrobes : [];
-  let incomingItems = Array.isArray(incoming.items) ? incoming.items : [];
-  let incomingLooks = Array.isArray(incoming.looks) ? incoming.looks : [];
-
-  if (role !== 'owner') {
-    // 成员不得改动共享状态，也不得写入未共享衣橱
-    const sharedIds = new Set(
-      (doc.wardrobes || []).filter((cabinet) => cabinet.isShared === true).map((c) => c.id)
-    );
-    const sharedMeta = new Map(
-      (doc.wardrobes || [])
-        .filter((cabinet) => cabinet.isShared === true)
-        .map((cabinet) => [cabinet.id, cabinet])
-    );
-    incomingWardrobes = incomingWardrobes
-      .filter((cabinet) => sharedMeta.has(cabinet.id))
-      .map((cabinet) =>
-        Object.assign({}, cabinet, { isShared: sharedMeta.get(cabinet.id).isShared === true })
-      );
-    incomingItems = incomingItems.filter((item) => sharedIds.has(item.wardrobeId));
-  }
-
-  const wardrobes = mergeList(doc.wardrobes, incomingWardrobes, tombstones.wardrobes);
-  const items = mergeList(doc.items, incomingItems, tombstones.items);
-  const lookCandidates =
-    role === 'owner'
-      ? incomingLooks
-      : incomingLooks.filter((look) => {
-          const ids = look.itemIds || [];
-          return (
-            ids.length > 0 && ids.every((id) => items.some((item) => item.id === id))
-          );
+  // 衣橱：家庭视图新建的衣橱直接共享并归创建者所有，既有衣橱归属不可被改写
+  const incomingWardrobes = Array.isArray(incoming.wardrobes) ? incoming.wardrobes : [];
+  const wardrobes = mergeList(
+    currentWardrobes,
+    incomingWardrobes
+      .filter((cabinet) => cabinet && cabinet.id)
+      .map((cabinet) => {
+        const old = wardrobeMap.get(cabinet.id);
+        if (!old) {
+          return Object.assign({}, cabinet, {
+            isShared: true,
+            ownerOpenid: openid,
+            updatedAt: Number(cabinet.updatedAt) || now
+          });
+        }
+        return Object.assign({}, cabinet, {
+          // 共享状态只能由 toggleShare 修改，普通推送保持原值
+          isShared: old.isShared === true,
+          ownerOpenid: old.ownerOpenid || family.ownerOpenid
         });
-  const looks = mergeList(doc.looks, lookCandidates, tombstones.looks);
-
-  const counts = [doc.totalAddedCount, incoming.totalAddedCount].filter(
-    (value) => typeof value === 'number'
+      }),
+    tombstones.wardrobes
   );
-  const totalAddedCount = counts.length ? Math.max.apply(null, counts) : 0;
-  const profile =
-    (Number(incoming.profile && incoming.profile.updatedAt) || 0) >=
-    (Number(doc.profile && doc.profile.updatedAt) || 0)
-      ? incoming.profile
-      : doc.profile;
+  const familyWardrobeIds = new Set(wardrobes.map((cabinet) => cabinet.id));
+
+  // 单品：只接受属于家庭衣橱的记录，全员均可新增、编辑、移动、删除
+  const incomingItems = (Array.isArray(incoming.items) ? incoming.items : []).filter(
+    (item) => item && item.id && familyWardrobeIds.has(item.wardrobeId)
+  );
+  const items = mergeList(doc.items, incomingItems, tombstones.items);
+
+  // 搭配：个人搭配不进入家庭文档；非创建者不得修改归属，允许混合引用个人单品
+  const incomingLooks = (Array.isArray(incoming.looks) ? incoming.looks : [])
+    .filter((look) => look && look.id && look.scope !== 'personal')
+    .map((look) => {
+      const old = lookMap.get(look.id);
+      if (!old) {
+        return Object.assign({}, look, {
+          scope: look.scope === 'both' ? 'both' : 'family',
+          createdBy: look.createdBy || openid
+        });
+      }
+      const next = Object.assign({}, look);
+      if (!isOwner && old.createdBy && old.createdBy !== openid) {
+        next.scope = old.scope;
+      }
+      next.createdBy = old.createdBy || next.createdBy || openid;
+      if (next.scope !== 'both') next.scope = 'family';
+      return next;
+    });
+  const looks = mergeList(currentLooks, incomingLooks, tombstones.looks);
+
+  const totalAddedCount = Math.max(
+    Number(doc.totalAddedCount) || 0,
+    Number(incoming.totalAddedCount) || 0
+  );
 
   const next = Object.assign({}, doc, {
     items,
     wardrobes,
     looks,
-    lookFavorites: Array.from(
-      new Set((doc.lookFavorites || []).concat(incoming.lookFavorites || []))
-    ),
-    // 个人资料与累计数由成员快照各自保存，不写入共享文档
     deleted: tombstones,
-    totalAddedCount: role === 'owner' ? totalAddedCount : Number(doc.totalAddedCount) || 0,
-    levelNotified: Math.max(
-      Number(doc.levelNotified) || 0,
-      Number(incoming.levelNotified) || 0
-    ),
+    totalAddedCount,
     updatedAt: now
   });
   delete next._openid;
@@ -491,17 +736,14 @@ async function pushData(openid, payload) {
 
   await db.collection(DATA).doc(doc._id).update({ data: next });
 
-  // 成员累计数与资料快照按操作者单独记录
+  // 成员累计数按操作者单独记录，不影响他人等级与统计
   const members = (family.members || []).map((member) => {
     if (member.openid !== openid) return member;
-    const own = Math.max(
-      Number(member.totalAddedCount) || 0,
-      typeof incoming.totalAddedCount === 'number' ? incoming.totalAddedCount : 0
-    );
     return Object.assign({}, member, {
-      totalAddedCount: own,
-      nickname: (profile && profile.nickname) || member.nickname,
-      avatar: (profile && profile.avatar) || member.avatar
+      totalAddedCount: Math.max(
+        Number(member.totalAddedCount) || 0,
+        Number(incoming.totalAddedCount) || 0
+      )
     });
   });
   await db

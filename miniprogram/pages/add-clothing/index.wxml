@@ -47,7 +47,7 @@
       >{{item.name}}</view>
     </view>
     <view class="cabinetEmpty" wx:if="{{wardrobes.length === 0}}" bindtap="goCreateCabinet">
-      <text class="cabinetEmptyText">还没有衣橱，先创建一个 ›</text>
+      <text class="cabinetEmptyText">{{noCabinetText}}</text>
     </view>
   </view>
 
@@ -120,8 +120,8 @@
   </view>
 
   <view class="saveBar">
-    <view class="saveBtn {{!canSave ? 'saveBtnDisabled' : ''}}" bindtap="handleSave">
-      <text class="saveText">{{isEditing ? '保存修改' : '加入我的衣橱'}}</text>
+    <view class="saveBtn {{(!canSave || wardrobes.length === 0) ? 'saveBtnDisabled' : ''}}" bindtap="handleSave">
+      <text class="saveText">{{isEditing ? '保存修改' : saveText}}</text>
     </view>
   </view>
 

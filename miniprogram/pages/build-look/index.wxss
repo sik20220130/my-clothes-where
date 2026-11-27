@@ -323,6 +323,48 @@
   font-size: 24rpx;
 }
 
+.scopeBlock {
+  margin-top: 28rpx;
+}
+
+.scopeTitle {
+  font-size: 24rpx;
+  color: #6b6480;
+}
+
+.scopeOptions {
+  display: flex;
+  flex-wrap: wrap;
+  margin-top: 16rpx;
+}
+
+.scopeOption {
+  margin: 0 16rpx 16rpx 0;
+  padding: 12rpx 24rpx;
+  border-radius: 999rpx;
+  border: 1rpx solid #e4dcf5;
+  background: #fbf9ff;
+  font-size: 24rpx;
+  color: #6b6480;
+}
+
+.scopeOptionActive {
+  border-color: #7b5bd6;
+  background: #f0eaff;
+  color: #7b5bd6;
+  font-weight: 600;
+}
+
+.scopeOptionLocked {
+  opacity: 0.7;
+}
+
+.scopeHint {
+  display: block;
+  font-size: 22rpx;
+  color: #9c95b0;
+}
+
 .slotTabs {
   margin-top: 24rpx;
   white-space: nowrap;

@@ -83,6 +83,33 @@
   box-shadow: 0 2rpx 12rpx rgba(0, 0, 0, 0.08);
 }
 
+.zoneSwitch {
+  display: flex;
+  margin: 20rpx 32rpx 0;
+  padding: 6rpx;
+  border-radius: 999rpx;
+  background: #ece6f8;
+  position: relative;
+  z-index: 1;
+}
+
+.zoneTab {
+  flex: 1;
+  padding: 14rpx 0;
+  text-align: center;
+  font-size: 26rpx;
+  color: #7c7590;
+  border-radius: 999rpx;
+  transition: all 0.2s;
+}
+
+.zoneTabActive {
+  color: #ffffff;
+  font-weight: 600;
+  background: #7b5bd6;
+  box-shadow: 0 6rpx 16rpx rgba(123, 91, 214, 0.28);
+}
+
 .quickItem {
   flex: 1;
   display: flex;

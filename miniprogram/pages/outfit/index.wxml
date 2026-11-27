@@ -1,7 +1,20 @@
 <view class="page">
   <view class="looksHeader">
-    <text class="looksTitle">我的搭配</text>
+    <text class="looksTitle">{{activeZone === 'family' ? '家庭搭配' : '我的搭配'}}</text>
     <text class="looksMore" catchtap="goBuildLook">去搭配 ›</text>
+  </view>
+
+  <view class="zoneSwitch" wx:if="{{hasFamily}}">
+    <view
+      class="zoneTab {{activeZone === 'personal' ? 'zoneTabActive' : ''}}"
+      data-zone="personal"
+      bindtap="switchZone"
+    >我的衣橱</view>
+    <view
+      class="zoneTab {{activeZone === 'family' ? 'zoneTabActive' : ''}}"
+      data-zone="family"
+      bindtap="switchZone"
+    >家庭衣橱</view>
   </view>
 
   <view class="syncBanner" wx:if="{{syncFailed && whitelisted}}" bindtap="handleRetrySync">
@@ -19,6 +32,15 @@
       />
     </view>
   </view>
+
+  <empty-state
+    wx:elif="{{activeZone === 'family'}}"
+    illustration="outfit-empty"
+    title="还没有搭配"
+    description="家人还没有创建家庭搭配"
+    action-text="新建搭配"
+    bind:action="goBuildLook"
+  />
 
   <empty-state
     wx:else

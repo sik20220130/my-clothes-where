@@ -28,13 +28,13 @@ Page({
   },
 
   refresh() {
-    const state = store.getState();
-    const item = state.items.find((clothing) => clothing.id === this.data.id);
+    // 单品可能属于个人区或家庭区：按归属查找，跨区入口进入也能正常展示
+    const item = store.getItem(this.data.id);
     if (!item) {
       this.setData({ notFound: true, item: null });
       return;
     }
-    const cabinet = state.wardrobes.find((wardrobe) => wardrobe.id === item.wardrobeId);
+    const cabinet = item.wardrobeId ? store.getCabinet(item.wardrobeId) : null;
     const meta = CATEGORY_META[item.category];
     this.setData({
       notFound: false,
@@ -57,17 +57,18 @@ Page({
   },
 
   handleTransfer() {
-    const state = store.getState();
-    if (state.wardrobes.length < 2) {
+    const item = this.data.item;
+    // 转移目标只取单品所在归属区的衣橱，避免把家庭单品移到个人衣橱
+    const wardrobes = store.getZoneWardrobes(item._zone);
+    if (wardrobes.length < 2) {
       wx.showToast({ title: '只有一个衣橱，先去添加更多衣橱吧', icon: 'none' });
       return;
     }
     const that = this;
-    const item = this.data.item;
     wx.showActionSheet({
-      itemList: state.wardrobes.map((wardrobe) => wardrobe.name),
+      itemList: wardrobes.map((wardrobe) => wardrobe.name),
       success(res) {
-        const target = state.wardrobes[res.tapIndex];
+        const target = wardrobes[res.tapIndex];
         if (!target) {
           return;
         }
@@ -89,9 +90,8 @@ Page({
     if (this.deleting) return;
     const item = this.data.item;
     if (!item) return;
-    const state = store.getState();
-    // 统计引用该单品的搭配（按搭配去重，同一搭配引用多次只计 1 套）
-    const looks = state.looks.filter((look) => (look.itemIds || []).indexOf(item.id) >= 0);
+    // 引用统计跨两区去重：家庭搭配引用个人单品时同样提示
+    const looks = store.getLooksByItem(item.id);
 
     if (!looks.length) {
       this.deleting = true;
@@ -122,7 +122,7 @@ Page({
       deleteTitle:
         looks.length === 1 ? '删除单品' : `这件单品还在 ${looks.length} 套搭配里`,
       deleteLookName: first.name || '未命名搭配',
-      deleteLookCover: pickLookCover(first, state.items)
+      deleteLookCover: pickLookCover(first, store.getLookPickerItems())
     });
   },
 

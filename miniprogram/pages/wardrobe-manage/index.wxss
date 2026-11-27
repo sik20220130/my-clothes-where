@@ -144,6 +144,12 @@
   color: #f53f3f;
 }
 
+.shareText {
+  margin-left: 20rpx;
+  font-size: 24rpx;
+  color: #7b5bd6;
+}
+
 .tipCard {
   margin-top: 16rpx;
   padding: 32rpx;

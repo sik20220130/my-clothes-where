@@ -13,6 +13,19 @@
       </view>
     </view>
 
+    <view class="zoneSwitch" wx:if="{{hasFamily}}">
+      <view
+        class="zoneTab {{activeZone === 'personal' ? 'zoneTabActive' : ''}}"
+        data-zone="personal"
+        bindtap="switchZone"
+      >我的衣橱</view>
+      <view
+        class="zoneTab {{activeZone === 'family' ? 'zoneTabActive' : ''}}"
+        data-zone="family"
+        bindtap="switchZone"
+      >家庭衣橱</view>
+    </view>
+
     <view class="quickCard">
       <view
         class="quickItem"
@@ -42,7 +55,7 @@
   <!-- 区块 4：我的搭配，占满剩余高度且只做内部纵向滚动 -->
   <view class="looksSection">
     <view class="looksHeader">
-      <text class="looksTitle">我的搭配</text>
+      <text class="looksTitle">{{activeZone === 'family' ? '家庭搭配' : '我的搭配'}}</text>
       <text class="looksMore" catchtap="goOutfitTab">去搭配 ›</text>
     </view>
 
@@ -53,6 +66,15 @@
           <view class="skeletonName"></view>
         </view>
       </view>
+
+      <empty-state
+        wx:elif="{{isEmpty && activeZone === 'family'}}"
+        illustration="home-empty"
+        title="家庭衣橱还没有内容"
+        description="等家人共享衣橱后，这里会显示你们喜欢的搭配。"
+        action-text="去衣橱"
+        bind:action="goWardrobe"
+      />
 
       <empty-state
         wx:elif="{{isEmpty}}"

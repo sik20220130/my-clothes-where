@@ -1,6 +1,6 @@
 <view class="page">
   <view class="header">
-    <text class="headerStat">共 {{wardrobes.length}} 个衣橱</text>
+    <text class="headerStat">{{activeZone === 'family' ? '家庭衣橱' : (hasFamily ? '我的衣橱' : '全部衣橱')}} · 共 {{wardrobes.length}} 个</text>
     <view class="addBtn" bindtap="goAdd">
       <text class="addBtnText">+ 添加衣橱</text>
     </view>
@@ -25,7 +25,15 @@
             <text class="viewText" data-id="{{item.id}}" bindtap="goItems">查看单品 ›</text>
             <text class="editText" data-id="{{item.id}}" bindtap="goEdit">编辑</text>
             <text
+              class="shareText"
+              wx:if="{{item.showShare && item.canToggleShare}}"
+              data-id="{{item.id}}"
+              data-name="{{item.displayName}}"
+              bindtap="handleShare"
+            >{{item.shareLabel}}</text>
+            <text
               class="deleteText"
+              wx:if="{{item.canDelete}}"
               data-id="{{item.id}}"
               data-name="{{item.displayName}}"
               data-count="{{item.count}}"

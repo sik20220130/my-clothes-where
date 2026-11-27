@@ -74,7 +74,7 @@
           <text class="cabinetName">{{item.name}}</text>
           <text class="cabinetMeta">{{item.location ? item.location + ' · ' : ''}}{{item.count}} 件</text>
         </view>
-        <block wx:if="{{isOwner}}">
+        <block wx:if="{{item.canToggle}}">
           <view
             class="switchTrack {{item.isShared ? 'switchOn' : ''}}"
             data-id="{{item.id}}"

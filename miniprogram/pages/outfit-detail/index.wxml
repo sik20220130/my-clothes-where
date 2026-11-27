@@ -70,7 +70,7 @@
       <view class="actionBtn ghostBtn" bindtap="goEdit">
         <text class="ghostText">编辑</text>
       </view>
-      <view class="actionBtn dangerBtn" bindtap="handleDelete">
+      <view class="actionBtn dangerBtn" wx:if="{{canDelete}}" bindtap="handleDelete">
         <text class="dangerText">删除</text>
       </view>
     </view>

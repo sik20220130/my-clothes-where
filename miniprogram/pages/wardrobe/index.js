@@ -37,7 +37,10 @@ Page({
     syncFailed: false,
     syncing: false,
     // 批量与同步状态属于 1.1，仅白名单用户可见
-    whitelisted: cachedAccess.whitelisted
+    whitelisted: cachedAccess.whitelisted,
+    // 双区视图：加入家庭后出现「我的衣橱 / 家庭衣橱」切换
+    hasFamily: false,
+    activeZone: 'personal'
   },
 
   onShow() {
@@ -72,6 +75,17 @@ Page({
       });
     }
     this.refresh();
+    // 家人取消共享后，成员端下次进入提示一次
+    const notices = store.consumeUnsharedNotices();
+    if (notices.length) {
+      wx.showToast({
+        title:
+          notices.length > 1
+            ? `「${notices[0]}」等衣橱已不再共享`
+            : `「${notices[0]}」已不再共享`,
+        icon: 'none'
+      });
+    }
   },
 
   // 白名单状态：先用缓存渲染，异步刷新后更新入口
@@ -115,7 +129,8 @@ Page({
 
   refresh() {
     const state = store.getState();
-    const items = store.getSortedItems();
+    // 喜欢视图跨两区统一按个人喜欢统计，其余随当前视图
+    const items = this.data.favoriteOnly ? store.getAllFavoriteItems() : store.getSortedItems();
     const wardrobes = state.wardrobes;
 
     const cabinetCounts = {};
@@ -128,6 +143,8 @@ Page({
     this.setData(
       {
         items,
+        activeZone: state.activeZone || 'personal',
+        hasFamily: state.hasFamily === true,
         activeCabinet: activeCabinet === 'all' || cabinetExists ? activeCabinet : 'all',
         wardrobes: wardrobes.map((cabinet) =>
           Object.assign({}, cabinet, { count: cabinetCounts[cabinet.id] || 0 })
@@ -135,6 +152,24 @@ Page({
         syncFailed: this.data.whitelisted && store.getSyncStatus().state === 'failed'
       },
       () => this.applyFilter(true)
+    );
+  },
+
+  // 切换「我的衣橱 / 家庭衣橱」：清空筛选与批量态，写入全局视图
+  switchZone(event) {
+    const zone = event.currentTarget.dataset.zone;
+    if (!this.data.hasFamily || zone === this.data.activeZone) return;
+    if (this.data.batchMode) this.exitBatch();
+    store.setActiveZone(zone);
+    getApp().globalData.wardrobeFilter = null;
+    this.setData(
+      {
+        keyword: '',
+        activeCategory: 'all',
+        activeCabinet: 'all',
+        favoriteOnly: false
+      },
+      () => this.refresh()
     );
   },
 
@@ -206,7 +241,7 @@ Page({
   },
 
   toggleFavoriteFilter() {
-    this.setFilter({ favoriteOnly: !this.data.favoriteOnly });
+    this.setData({ favoriteOnly: !this.data.favoriteOnly }, () => this.refresh());
   },
 
   resetFilter() {
@@ -237,6 +272,11 @@ Page({
 
   goAdd() {
     wx.navigateTo({ url: '/pages/add-clothing/index' });
+  },
+
+  // 空态新建衣橱：当前视图决定新衣橱归属
+  goCreateWardrobe() {
+    wx.navigateTo({ url: '/pages/add-wardrobe/index' });
   },
 
   handleLoadSample() {
@@ -369,11 +409,23 @@ Page({
   openMoveSheet() {
     const ids = this.data.selectedIds;
     if (!ids.length) return;
-    const selectedItems = (this.data.items || []).filter((item) => ids.indexOf(item.id) >= 0);
-    const moveTargets = (this.data.wardrobes || []).map((cabinet) => ({
+    // 目标衣橱必须与所选单品同区：喜欢视图可能跨区选中
+    const zone = store.getRecordZone('items', ids[0]);
+    const mixed = !zone || ids.some((id) => store.getRecordZone('items', id) !== zone);
+    if (mixed) {
+      wx.showToast({ title: '一次只能移动同一视图的单品', icon: 'none' });
+      return;
+    }
+    const zoneItems = store.getZoneItems(zone);
+    const counts = {};
+    zoneItems.forEach((item) => {
+      counts[item.wardrobeId] = (counts[item.wardrobeId] || 0) + 1;
+    });
+    const selectedItems = zoneItems.filter((item) => ids.indexOf(item.id) >= 0);
+    const moveTargets = store.getZoneWardrobes(zone).map((cabinet) => ({
       id: cabinet.id,
       name: cabinet.name,
-      count: cabinet.count || 0,
+      count: counts[cabinet.id] || 0,
       // 所选单品全部已在该衣橱时禁用
       disabled: selectedItems.every((item) => item.wardrobeId === cabinet.id)
     }));

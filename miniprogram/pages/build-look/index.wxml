@@ -74,6 +74,29 @@
       placeholder-class="placeholder"
       bindinput="handleNameInput"
     />
+
+    <view class="scopeBlock" wx:if="{{hasFamily}}">
+      <text class="scopeTitle">谁可以看到</text>
+      <view class="scopeOptions">
+        <view
+          class="scopeOption {{scope === 'personal' ? 'scopeOptionActive' : ''}} {{scopeLocked ? 'scopeOptionLocked' : ''}}"
+          data-scope="personal"
+          bindtap="selectScope"
+        >个人搭配</view>
+        <view
+          class="scopeOption {{scope === 'family' ? 'scopeOptionActive' : ''}} {{scopeLocked ? 'scopeOptionLocked' : ''}}"
+          data-scope="family"
+          bindtap="selectScope"
+        >家庭搭配</view>
+        <view
+          class="scopeOption {{scope === 'both' ? 'scopeOptionActive' : ''}} {{scopeLocked ? 'scopeOptionLocked' : ''}}"
+          data-scope="both"
+          bindtap="selectScope"
+        >个人和家庭都显示</view>
+      </view>
+      <text class="scopeHint" wx:if="{{scopeLocked}}">仅创建者与管理员可修改归属</text>
+      <text class="scopeHint" wx:elif="{{scope === 'personal'}}">个人搭配只有你自己能看到</text>
+    </view>
   </view>
 
   <scroll-view class="slotTabs" scroll-x>

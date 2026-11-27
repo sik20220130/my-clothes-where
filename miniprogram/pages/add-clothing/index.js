@@ -34,17 +34,29 @@ Page({
     hasColor: false,
     legacyColor: false,
     canSave: false,
-    showPrivacy: false
+    showPrivacy: false,
+    // 衣橱可选范围随当前视图：我的衣橱 / 家庭衣橱
+    activeZone: 'personal',
+    noCabinetText: '先创建一个衣橱 ›',
+    saveText: '加入我的衣橱'
   },
 
   onLoad(options) {
     const editingId = options.id || '';
     const state = store.getState();
+    let familyView = state.activeZone === 'family' && state.hasFamily === true;
+    // 编辑态以单品归属区为准：从家庭单品详情进入时，即使当前是个人视图也按家庭区展示
+    const editingItem = editingId ? store.getItem(editingId) : null;
+    if (editingItem) {
+      familyView = editingItem._zone === 'family';
+    }
+    this.familyView = familyView;
+    const zone = familyView ? 'family' : 'personal';
+    const wardrobes = store.getZoneWardrobes(zone);
     // 草稿 id 只生成一次：连续点击保存时按 id 幂等，不产生重复单品
     this.draftId = `c-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
     // 记录进入页面时的衣橱 id，用于返回时判断哪个是新建衣橱
-    this.knownWardrobeIds = state.wardrobes.map((cabinet) => cabinet.id);
-    const editingItem = editingId ? state.items.find((item) => item.id === editingId) : null;
+    this.knownWardrobeIds = wardrobes.map((cabinet) => cabinet.id);
 
     if (editingItem) {
       const index = COLOR_OPTIONS.findIndex((color) => color.name === editingItem.color);
@@ -69,15 +81,25 @@ Page({
         brand: editingItem.brand,
         note: editingItem.note || '',
         wardrobeId: editingItem.wardrobeId,
-        wardrobes: state.wardrobes,
+        wardrobes,
+        activeZone: familyView ? 'family' : 'personal',
+        noCabinetText: familyView
+          ? '家人还没有共享衣橱，请等待家人共享后再添加'
+          : '先创建一个衣橱 ›',
+        saveText: familyView ? '加入家庭衣橱' : '加入我的衣橱',
         canSave: true
       });
       return;
     }
 
     this.setData({
-      wardrobes: state.wardrobes,
-      wardrobeId: state.wardrobes[0] ? state.wardrobes[0].id : ''
+      wardrobes,
+      wardrobeId: wardrobes[0] ? wardrobes[0].id : '',
+      activeZone: familyView ? 'family' : 'personal',
+      noCabinetText: familyView
+        ? '家人还没有共享衣橱，请等待家人共享后再添加'
+        : '先创建一个衣橱 ›',
+      saveText: familyView ? '加入家庭衣橱' : '加入我的衣橱'
     });
   },
 
@@ -91,17 +113,19 @@ Page({
   },
 
   refreshWardrobes() {
-    const state = store.getState();
-    const wardrobes = state.wardrobes;
-    // 编辑态以最新单品归属为准，原衣橱被删除时按转移后的归属回退
+    // 衣橱范围跟随单品归属区：编辑态以最新单品所在区为准
+    let zone = this.familyView === true ? 'family' : 'personal';
     let preferred = this.data.wardrobeId;
     if (this.editingItem) {
-      const latest = state.items.find((item) => item.id === this.editingItem.id);
+      const latest = store.getItem(this.editingItem.id);
       if (latest) {
         this.editingItem = latest;
         preferred = latest.wardrobeId;
+        zone = latest._zone || zone;
       }
     }
+    const wardrobes = store.getZoneWardrobes(zone);
+    // 编辑态以最新单品归属为准，原衣橱被删除时按转移后的归属回退
 
     let wardrobeId = '';
     if (preferred && wardrobes.some((cabinet) => cabinet.id === preferred)) {
@@ -272,7 +296,7 @@ Page({
 
     const targetWardrobeId = wardrobeId || (wardrobes[0] ? wardrobes[0].id : '');
     if (!targetWardrobeId) {
-      wx.showToast({ title: '先创建一个衣橱', icon: 'none' });
+      wx.showToast({ title: this.data.noCabinetText.replace(' ›', ''), icon: 'none', duration: 2000 });
       return;
     }
 

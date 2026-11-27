@@ -37,7 +37,7 @@ Page({
   onShow() {
     if (this.blocked) return;
     // 已加入家庭时先核对成员关系：被移出或家庭已解散时立即清空本地共享数据
-    if (store.getState().familyId) {
+    if (store.hasFamily()) {
       store.syncFamilyMembership().then(() => this.load());
       return;
     }
@@ -93,19 +93,24 @@ Page({
       });
   },
 
-  // 共享衣橱列表来自本地状态，成员端的衣橱已被云函数按共享范围过滤
+  // 共享衣橱列表来自家庭区，与当前全局视图无关
   refreshWardrobes() {
-    const state = store.getState();
+    const state = store.getFamilyZoneState();
     const counts = {};
     state.items.forEach((item) => {
       counts[item.wardrobeId] = (counts[item.wardrobeId] || 0) + 1;
     });
-    const wardrobes = state.wardrobes.map((cabinet) =>
-      Object.assign({}, cabinet, {
-        cover: cabinet.cover || DEFAULT_COVER,
-        count: counts[cabinet.id] || 0
-      })
-    );
+    // 共享衣橱区只展示已共享的衣橱，未共享的不出现在家庭页
+    const wardrobes = state.wardrobes
+      .filter((cabinet) => cabinet.isShared === true)
+      .map((cabinet) =>
+        Object.assign({}, cabinet, {
+          cover: cabinet.cover || DEFAULT_COVER,
+          count: counts[cabinet.id] || 0,
+          // 共享开关：管理员或衣橱所有者本人可见
+          canToggle: store.canToggleWardrobeShare(cabinet)
+        })
+      );
     this.setData({
       wardrobes,
       sharedCount: wardrobes.filter((cabinet) => cabinet.isShared === true).length
@@ -199,7 +204,7 @@ Page({
         wx.hideLoading();
         wx.showModal({
           title: '确认加入',
-          content: `即将加入「${preview.name}」（已有 ${preview.memberCount} 位成员）。加入后本机现有的衣橱与搭配将被家庭的共享内容替换，确定继续吗？`,
+          content: `加入「${preview.name}」？加入后可查看并共同整理家人共享的衣橱，你自己的衣橱仍保留在「我的衣橱」`,
           confirmText: '确认加入',
           cancelText: '再想想',
           success(next) {
@@ -276,26 +281,38 @@ Page({
     });
   },
 
-  // 共享开关：家庭模式下仅管理员可操作，服务端会再次校验
+  // 取消共享：管理员或衣橱所有者可操作，二次确认后再提交
   toggleShare(event) {
     if (this.busy) return;
-    if (!this.data.isOwner) {
-      wx.showToast({ title: '仅管理员可设置', icon: 'none' });
+    const id = event.currentTarget.dataset.id;
+    const cabinet = this.data.wardrobes.find((item) => item.id === id);
+    if (!cabinet || !cabinet.canToggle) {
+      wx.showToast({ title: '仅创建者与管理员可设置', icon: 'none' });
       return;
     }
-    const id = event.currentTarget.dataset.id;
-    this.busy = true;
-    store
-      .toggleFamilyShare(id)
-      .then(() => {
-        this.busy = false;
-        this.refreshWardrobes();
-      })
-      .catch((error) => {
-        this.busy = false;
-        console.error('[Family] 切换共享失败:', error);
-        wx.showToast({ title: error.message || '设置失败，请稍后重试', icon: 'none' });
-      });
+    const that = this;
+    wx.showModal({
+      title: '取消共享',
+      content: `取消共享后，家人将无法再看到「${cabinet.name}」，已录入的单品仍保留在原衣橱中`,
+      confirmText: '取消共享',
+      confirmColor: '#f53f3f',
+      success(res) {
+        if (!res.confirm) return;
+        that.busy = true;
+        store
+          .toggleFamilyShare(id)
+          .then(() => {
+            that.busy = false;
+            that.refreshWardrobes();
+            wx.showToast({ title: `「${cabinet.name}」已取消共享`, icon: 'none' });
+          })
+          .catch((error) => {
+            that.busy = false;
+            console.error('[Family] 切换共享失败:', error);
+            wx.showToast({ title: error.message || '设置失败，请稍后重试', icon: 'none' });
+          });
+      }
+    });
   },
 
   handleLeave() {
@@ -303,7 +320,7 @@ Page({
     const that = this;
     wx.showModal({
       title: '退出家庭',
-      content: '退出后将清空本机的共享衣橱内容，个人资料与等级会保留。之后需要新的邀请码才能重新加入，确定退出吗？',
+      content: '退出后将无法查看家人的共享衣橱，你自己的衣橱不受影响，确定退出吗？',
       confirmText: '退出',
       confirmColor: '#f53f3f',
       cancelText: '取消',
@@ -319,7 +336,7 @@ Page({
     const that = this;
     wx.showModal({
       title: '解散家庭',
-      content: '解散后家庭成员将全部被移出，共享内容会保留在你的个人衣橱中。确定解散吗？',
+      content: '解散后所有成员将退出，家庭共享衣橱中的数据归你所有，确定解散吗？',
       confirmText: '解散',
       confirmColor: '#f53f3f',
       cancelText: '取消',

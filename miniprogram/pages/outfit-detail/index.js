@@ -15,6 +15,7 @@ Page({
     validCount: 0,
     missingCount: 0,
     countText: '',
+    canDelete: true,
     showPrivacy: false
   },
 
@@ -33,13 +34,15 @@ Page({
       return;
     }
 
-    const state = store.getState();
-    const byId = new Map(state.items.map((item) => [item.id, item]));
+    // 单品解析覆盖两区：家庭搭配引用本人个人单品时也能正常展示
+    const pickerItems = store.getLookPickerItems();
+    const byId = new Map(pickerItems.map((item) => [item.id, item]));
+    this.familyLook = look.scope !== 'personal' || look._zone === 'family';
     // 按 6 个固定槽位分组展示，历史搭配依分类实时归位
     const groups = SLOT_LIST.map((slot) => ({ key: slot.key, label: slot.label, items: [] }));
     const other = { key: 'other', label: '其他单品', items: [] };
     // 件数按有效单品统计，已删除的悬空引用单独计数
-    const counts = countLookItems(look, state.items);
+    const counts = countLookItems(look, pickerItems);
 
     (look.itemIds || []).forEach((itemId) => {
       const item = byId.get(itemId);
@@ -62,8 +65,9 @@ Page({
       notFound: false,
       look: { id: look.id },
       title: look.name || '未命名搭配',
-      cover: pickLookCover(look, state.items),
+      cover: pickLookCover(look, pickerItems),
       favorite: look.favorite === true,
+      canDelete: store.canDeleteLook(look),
       pendingCover: look.syncState === 'pending' && !!look.cover,
       groups: visibleGroups,
       validCount: counts.validCount,
@@ -214,7 +218,9 @@ Page({
     this.deleting = true;
     wx.showModal({
       title: '删除搭配',
-      content: `确定删除「${this.data.title}」吗？单品不会从衣橱中删除。`,
+      content: this.familyLook
+        ? `删除后家人将无法再看到「${this.data.title}」，确定删除吗？`
+        : `确定删除「${this.data.title}」吗？单品不会从衣橱中删除。`,
       confirmText: '删除',
       confirmColor: '#f53f3f',
       success: (res) => {

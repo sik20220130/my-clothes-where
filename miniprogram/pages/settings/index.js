@@ -103,7 +103,8 @@ Page({
   },
 
   refresh() {
-    const state = store.getState();
+    // 设置页统计与清空操作始终按个人口径，家庭共享数据由家庭页管理
+    const overview = store.getPersonalOverview();
     const sync = store.getSyncStatus();
     this.setData({
       showSample: store.hasSampleData(),
@@ -112,10 +113,10 @@ Page({
       canRetry: sync.canRetry,
       pendingFiles: sync.pendingFiles,
       stats: [
-        { label: '单品', value: state.items.length },
-        { label: '衣橱', value: state.wardrobes.length },
-        { label: '搭配', value: state.looks.length },
-        { label: '喜欢', value: state.items.filter((item) => item.favorite).length }
+        { label: '单品', value: overview.itemCount },
+        { label: '衣橱', value: overview.wardrobeCount },
+        { label: '搭配', value: overview.lookCount },
+        { label: '喜欢', value: overview.favoriteCount }
       ]
     });
   },
@@ -303,7 +304,7 @@ Page({
   handleDeleteAll() {
     if (this.deleting) return;
     // 家庭共享中删除全部会波及家人，要求先退出或解散家庭
-    if (store.getState().familyId) {
+    if (store.hasFamily()) {
       wx.showModal({
         title: '暂不支持',
         content: '你正在家庭共享中，请先在「家庭共享」页退出或解散家庭，再删除全部数据。',
