@@ -7,7 +7,6 @@ const cloud = require('wx-server-sdk');
 cloud.init({ env: cloud.DYNAMIC_CURRENT_ENV });
 
 const db = cloud.database();
-const _ = db.command;
 const USERS = 'users';
 const WHITELIST = 'whitelist';
 const COUNTERS = 'counters';
@@ -66,18 +65,64 @@ function formatUserId(seq) {
   return USER_ID_PREFIX + String(seq).padStart(USER_ID_LENGTH, '0');
 }
 
-// 发号：计数文档用固定 _id 首次写入，add 冲突即代表已初始化，随后原子自增
+// 事务内 doc.get 读不到文档会抛错，必须区分「计数文档尚未初始化」与真实故障：
+// 只有确认是文档缺失才按 0 处理，否则重抛，避免故障时把 seq 重置回 1 造成重号
+function isDocumentMissing(error) {
+  const message = String(
+    (error && (error.errMsg || error.message || error.errCode)) || ''
+  ).toLowerCase();
+  return message.indexOf('not exist') >= 0 || message.indexOf('does not exist') >= 0;
+}
+
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+// 发号重试：首次失败后再重试 3 次，指数退避让并发事务尽快错峰
+const SEQ_MAX_RETRIES = 3;
+
+// 发号必须是事务内的「读当前值 → 写下一个值」：
+// 原先先 update(inc) 再 get 不是原子操作，两个新用户并发首启会读到同一个 seq，
+// 从而为不同 openid 写入相同 userId，后续按 userId 查白名单会命中错误的人。
+// 事务提交后 seq 只增不减，写 users 失败会留下空洞，但绝不会重复。
 async function nextSeq() {
-  const ref = db.collection(COUNTERS).doc(COUNTER_DOC);
+  // 先用固定 _id 幂等初始化计数文档（已存在时 add 冲突，忽略）：
+  // 事务内 get 缺失文档会让事务进入失败态，不能依赖「在事务里发现缺失再创建」
   try {
-    await db.collection(COUNTERS).add({ data: { _id: COUNTER_DOC, seq: 1 } });
-    return 1;
+    await db.collection(COUNTERS).add({ data: { _id: COUNTER_DOC, seq: 0 } });
   } catch (error) {
-    // 已初始化，继续自增
+    // 已初始化
   }
-  await ref.update({ data: { seq: _.inc(1) } });
-  const doc = await ref.get();
-  return Number(doc.data && doc.data.seq) || 1;
+  let lastError = null;
+  for (let attempt = 0; attempt <= SEQ_MAX_RETRIES; attempt += 1) {
+    if (attempt > 0) await sleep(20 * attempt);
+    const transaction = await db.startTransaction();
+    try {
+      let current = 0;
+      try {
+        const snap = await transaction.collection(COUNTERS).doc(COUNTER_DOC).get();
+        current = Number(snap.data && snap.data.seq) || 0;
+      } catch (error) {
+        if (!isDocumentMissing(error)) throw error;
+        // 计数文档不存在：在同一事务内创建，冲突时由事务整体回滚
+        current = 0;
+      }
+      const seq = current + 1;
+      // 写绝对值而非 inc：同一文档的并发写会触发事务冲突并重试，保证一个 seq 只被一个事务取走
+      await transaction.collection(COUNTERS).doc(COUNTER_DOC).set({ data: { seq } });
+      await transaction.commit();
+      return seq;
+    } catch (error) {
+      lastError = error;
+      try {
+        await transaction.rollback();
+      } catch (rollbackError) {
+        console.error('[User] 发号回滚失败:', rollbackError);
+      }
+    }
+  }
+  console.error('[User] 发号事务重试后仍失败:', lastError);
+  throw lastError || new Error('发号失败');
 }
 
 // 用户 ID 幂等：users 文档 _id 固定为 openid，重复调用不会产生第二条
@@ -90,6 +135,7 @@ async function ensureUserId(openid) {
     // 文档不存在，进入分配流程
   }
   const userId = formatUserId(await nextSeq());
+  // seq 已提交，此处写失败只留下号段空洞（可接受），绝不复用已发出的 seq
   await ref.set({
     data: { _openid: openid, userId, createdAt: Date.now() }
   });

@@ -43,6 +43,8 @@ let zonesHydrated = false;
 let activeZone = ZONE_PERSONAL;
 // 两区各自的云端文档 id（家庭文档由云函数定位，不在此保存）
 let zoneDocId = { personal: '', family: '' };
+// 个人区最近一次已同步的云端 updatedAt：推送前据此判断云端是否被其他设备改写
+let personalCloudBaseline = 0;
 // 两区各自串行写入与重试，互不影响
 let zoneChains = { personal: Promise.resolve(), family: Promise.resolve() };
 let zoneRetryTimers = { personal: null, family: null };
@@ -349,6 +351,11 @@ function findRecordZone(collection, id) {
 // 供页面判断记录归属：返回 personal / family / 空串
 function getRecordZone(collection, id) {
   return findRecordZone(collection, id);
+}
+
+// 只读判断记录是否存在（含当前不可见的家庭记录），用于区分「已删除」与「未共享」
+function isRecordExists(collection, id) {
+  return !!findRecordZone(collection, id);
 }
 
 function getData() {
@@ -806,6 +813,92 @@ function pushFamilyZone() {
     });
 }
 
+// 读取云端当前个人文档：与 pullPersonalData 同一取法，保证推送目标是同一份文档
+function fetchPersonalDoc() {
+  return database
+    .collection(COLLECTION)
+    .where({ _openid: '{openid}' })
+    .orderBy('updatedAt', 'desc')
+    .limit(10)
+    .get()
+    .then((res) => {
+      const list = (res && res.data) || [];
+      return list.find((record) => record && !record.familyId) || null;
+    });
+}
+
+// 条件更新命中 0 条说明读取后又被其他设备改写：重新拉取合并后重推，最多 2 次
+const PUSH_CONFLICT_RETRY = 2;
+
+function pushPersonalZone(retryLeft) {
+  return fetchPersonalDoc().then((doc) => {
+    if (!doc) {
+      // 云端无文档（新用户/文档被删除）：走新增分支，不能用 where 条件更新
+      const data = getZoneData(ZONE_PERSONAL);
+      data.updatedAt = Date.now();
+      const payload = buildPayloadFor(ZONE_PERSONAL);
+      return database
+        .collection(COLLECTION)
+        .add({ data: payload })
+        .then((res) => {
+          zoneDocId.personal = res._id;
+          personalCloudBaseline = payload.updatedAt;
+          return true;
+        });
+    }
+    zoneDocId.personal = doc._id;
+    if (doc._openid) selfOpenid = doc._openid;
+    const cloudAt = Number(doc.updatedAt) || 0;
+    const local = getZoneData(ZONE_PERSONAL);
+    // 云端在上次同步之后被改写：先按 mergeById 规则合并云端数据，避免整份覆盖先写者
+    if (cloudAt > personalCloudBaseline) {
+      const merged = mergeStates(local, normalizeState(doc));
+      const next = merged.state;
+      const membership = getMembership();
+      next.familyId = membership.familyId;
+      next.familyRole = membership.familyRole;
+      next.familyName = membership.familyName;
+      if (!Array.isArray(next.itemFavorites)) {
+        next.itemFavorites = local.itemFavorites || [];
+      }
+      zones[ZONE_PERSONAL] = next;
+      saveZone(ZONE_PERSONAL);
+    }
+    const data = getZoneData(ZONE_PERSONAL);
+    data.updatedAt = Date.now();
+    const payload = buildPayloadFor(ZONE_PERSONAL);
+    // 历史文档缺 updatedAt 时没有版本可比较，退回整份 doc 写入并补上版本
+    if (!cloudAt) {
+      return database
+        .collection(COLLECTION)
+        .doc(doc._id)
+        .set({ data: payload })
+        .then(() => {
+          personalCloudBaseline = payload.updatedAt;
+          return true;
+        });
+    }
+    // 以刚读到的云端 updatedAt 作条件写入：期间被改写则命中 0 条，不会静默覆盖
+    return database
+      .collection(COLLECTION)
+      .where({ _id: doc._id, updatedAt: cloudAt })
+      .update({ data: payload })
+      .then((res) => {
+        const updated = res && res.stats ? Number(res.stats.updated) || 0 : 0;
+        if (updated > 0) {
+          personalCloudBaseline = payload.updatedAt;
+          return true;
+        }
+        if (retryLeft > 0) {
+          return pushPersonalZone(retryLeft - 1);
+        }
+        console.error('[Wardrobe] 云端数据持续被其他设备更新，放弃本次覆盖');
+        wx.showToast({ title: '其他设备刚更新过数据，稍后自动重试同步', icon: 'none' });
+        return false;
+      });
+  });
+}
+
 // 按区写入云端：个人区直连个人文档，家庭区经 family 云函数
 function pushZone(zone) {
   const target = zone === ZONE_FAMILY ? ZONE_FAMILY : ZONE_PERSONAL;
@@ -815,29 +908,10 @@ function pushZone(zone) {
   if (cloudState !== 'ready' || !database) {
     return Promise.resolve(false);
   }
-  const payload = buildPayloadFor(ZONE_PERSONAL);
-  if (zoneDocId.personal) {
-    return database
-      .collection(COLLECTION)
-      .doc(zoneDocId.personal)
-      .set({ data: payload })
-      .then(() => true)
-      .catch((error) => {
-        console.error('[Wardrobe] 云端更新失败:', error);
-        return false;
-      });
-  }
-  return database
-    .collection(COLLECTION)
-    .add({ data: payload })
-    .then((res) => {
-      zoneDocId.personal = res._id;
-      return true;
-    })
-    .catch((error) => {
-      console.error('[Wardrobe] 云端写入失败:', error);
-      return false;
-    });
+  return pushPersonalZone(PUSH_CONFLICT_RETRY).catch((error) => {
+    console.error('[Wardrobe] 云端写入失败:', error);
+    return false;
+  });
 }
 
 // 云端同步成功：图片已上传的置为已同步，仍依赖本地图片的保持待同步
@@ -1330,6 +1404,8 @@ function pullPersonalData() {
       }
       zoneDocId.personal = doc._id;
       if (doc._openid) selfOpenid = doc._openid;
+      // 拉取时的云端版本作为推送基线：后续据此判断云端是否被其他设备改写
+      personalCloudBaseline = Number(doc.updatedAt) || 0;
       const remote = normalizeState(doc);
       // 本机没有任何数据、无删除墓碑且未改过资料：直接以云端为准，但引导完成标记取或
       const localProfileTouched = !!(local.profile && local.profile.updatedAt > 0);
@@ -2632,6 +2708,7 @@ function clearAll() {
     }
     return Promise.all(tasks).then(() => {
       zoneDocId.personal = '';
+      personalCloudBaseline = 0;
       // 解散/退出后可能已无家庭，成员信息随个人区重置，家庭区保持原样
       if (!membership.familyId) {
         zones[ZONE_PERSONAL].familyId = '';
@@ -2683,6 +2760,9 @@ function clearFamilyZone() {
   personal.familyName = '';
   saveZone(ZONE_PERSONAL);
   saveZone(ZONE_FAMILY);
+  // 家庭共享图片可能已被并入其他成员的个人数据，仅本机不再引用：
+  // 清空上传台账（不删任何云文件），避免 sweepOrphanFiles 宽限期后误删他人图片
+  saveUploadLedger({});
   // 家人的图片已不可见，换取过的临时链接一并清空
   sharedImageCache.clear();
   if (activeZone === ZONE_FAMILY) {
@@ -2991,6 +3071,7 @@ module.exports = {
   getMembership,
   consumeUnsharedNotices,
   getRecordZone,
+  isRecordExists,
   getLookPickerItems,
   canChangeLookScope,
   canDeleteLook,

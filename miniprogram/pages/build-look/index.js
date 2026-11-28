@@ -18,8 +18,13 @@ Page({
     boardSlots: [],
     accessoryThumbs: [],
     missingItems: [],
+    // 不可见单品（衣橱未共享）占位：保留引用，不可移除
+    invisibleItems: [],
+    invisibleCount: 0,
     selectedCount: 0,
     pickerItems: [],
+    // 超出槽位但保存时保留的单品缩略信息
+    keptItems: [],
     // 选品搜索：仅作用于当前分类标签
     pickerKeyword: '',
     // 当前分类标签下的全部单品数，为 0 时不显示搜索框
@@ -41,6 +46,10 @@ Page({
     this.selected = {};
     // 已删除单品默认保留占位，用户主动移除才会清掉
     this.missingIds = [];
+    // 记录仍在但当前不可见（衣橱取消共享/被移出家庭）的单品：保留引用，不提供移除入口
+    this.invisibleIds = [];
+    // 槽位已满或无法归位的单品：不上画板，但保存时原样保留
+    this.keptIds = [];
     // 草稿 id 只生成一次：连续点击保存时按 id 幂等，不产生重复搭配
     this.draftId = `look-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
     const editingLook = options && options.id ? store.getLook(options.id) : null;
@@ -70,19 +79,29 @@ Page({
         if (used[id]) return;
         const item = this.items.find((it) => it.id === id);
         if (!item) {
-          // 缺失单品保留原 id，编辑保存时不被静默清除
-          this.missingIds.push(id);
+          // 记录仍存在但当前不可见：保留引用且不可移除；记录不存在才按已删除占位处理
+          if (store.isRecordExists('items', id)) {
+            this.invisibleIds.push(id);
+            this.keepItem(id);
+          } else {
+            this.missingIds.push(id);
+          }
           used[id] = true;
           return;
         }
         // 历史搭配按分类归位：同分类不重复占位，避免覆盖已有单品
         const slotKey = getSlotKeyForCategory(item.category);
-        if (!slotKey) return;
-        const slot = SLOTS.find((current) => current.key === slotKey);
+        const slot = slotKey ? SLOTS.find((current) => current.key === slotKey) : null;
+        if (!slot) {
+          // 无对应槽位：保留 id，避免编辑保存时丢失
+          this.keepItem(id);
+          return;
+        }
         const current = this.selected[slotKey] || [];
-        if (slot.multiple) {
-          if (current.length >= slot.max) return;
-        } else if (current.length) {
+        const slotFull = slot.multiple ? current.length >= slot.max : current.length > 0;
+        if (slotFull) {
+          // 槽位已满：保留 id，避免编辑保存时丢失
+          this.keepItem(id);
           return;
         }
         this.selected[slotKey] = current.concat(id);
@@ -139,16 +158,53 @@ Page({
     const accessorySlot = boardSlots.find((slot) => slot.key === 'accessory');
     const accessoryThumbs = accessorySlot ? accessorySlot.thumbs : [];
 
+    // 超出槽位但保留的单品：已重新放回槽位的不再重复展示
+    const placed = {};
+    Object.keys(selected).forEach((key) => {
+      (selected[key] || []).forEach((id) => {
+        placed[id] = true;
+      });
+    });
+    const keptItems = (this.keptIds || [])
+      .filter((id) => !placed[id])
+      .map((id) => items.find((it) => it.id === id))
+      .filter(Boolean)
+      .map((it) => ({ id: it.id, image: it.image }));
+
+    // 件数口径与 handleSave 保持一致：槽位内 + 保留 + 已删除占位 + 不可见单品
+    const invisibleCount = (this.invisibleIds || []).length;
+    const finalCount = selectedCount + keptItems.length + (this.missingIds || []).length + invisibleCount;
+
     this.setData({
       boardSlots,
       accessoryThumbs,
+      keptItems,
       // 已删除单品占位条，默认保留，可逐件移除
       missingItems: (this.missingIds || []).map((id) => ({ id })),
+      // 不可见单品只展示说明，不提供移除入口
+      invisibleItems: (this.invisibleIds || []).map((id) => ({ id })),
+      invisibleCount,
       pickerItems,
       slotTotal: slotItems.length,
       selectedCount,
-      saveDisabled: selectedCount < 2
+      saveDisabled: finalCount < 2
     });
+  },
+
+  // 记录超出槽位但需要保留的单品，同 id 只记一次
+  keepItem(id) {
+    if (!Array.isArray(this.keptIds)) this.keptIds = [];
+    if (this.keptIds.indexOf(id) < 0) {
+      this.keptIds.push(id);
+    }
+  },
+
+  // 移除超出槽位但被保留的单品
+  removeKept(event) {
+    const id = event.currentTarget.dataset.id;
+    this.keptIds = (this.keptIds || []).filter((current) => current !== id);
+    this.syncView();
+    wx.showToast({ title: '已移除', icon: 'none' });
   },
 
   // 移除已删除单品占位：仅删除该 id，不影响其他选择
@@ -355,15 +411,6 @@ Page({
       });
     });
 
-    if (selectedItems.length < 2) {
-      // 有已删除占位时给出更明确的补充/移除指引
-      const tip = (this.missingIds || []).length
-        ? '至少保留 2 件单品，请补充或移除已删除单品'
-        : '至少选择 2 件单品';
-      wx.showToast({ title: tip, icon: 'none' });
-      return;
-    }
-
     // 名称必填（R51）：去首尾空格后为空则拦截；名称允许重复，不做同名拦截
     const name = store.resolveLookName(this.data.lookName).name;
     if (!name) {
@@ -376,9 +423,25 @@ Page({
     (this.missingIds || []).forEach((id) => {
       if (itemIds.indexOf(id) < 0) itemIds.push(id);
     });
+    // 超出槽位的单品同样保留，避免编辑旧搭配时丢失
+    (this.keptIds || []).forEach((id) => {
+      if (itemIds.indexOf(id) < 0) itemIds.push(id);
+    });
+
+    // 件数按最终落库的 itemIds 校验，保留与已删除占位同样计入，避免旧搭配被锁死
+    if (itemIds.length < 2) {
+      // 有已删除占位时给出更明确的补充/移除指引
+      const tip = (this.missingIds || []).length
+        ? '至少保留 2 件单品，请补充或移除已删除单品'
+        : '至少选择 2 件单品';
+      wx.showToast({ title: tip, icon: 'none' });
+      return;
+    }
     const cover = this.data.cover;
     const scope = this.data.hasFamily ? this.data.scope : 'personal';
     // 个人搭配只存在本人数据中，不能引用家庭共享单品
+    // 只校验本次主动选入的单品：历史保留的引用（含暂不可见的家庭单品）不阻塞保存，
+    // 否则用户既无法移除也不允许保存，脏数据会把搭配彻底锁死
     if (
       scope === 'personal' &&
       selectedItems.some((item) => store.getRecordZone('items', item.id) === 'family')

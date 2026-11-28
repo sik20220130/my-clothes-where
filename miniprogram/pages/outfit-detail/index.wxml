@@ -32,25 +32,25 @@
       <text class="meta">{{countText}}</text>
 
       <!-- 单品横向连续排列（每行 4 个），按上衣→配饰的顺序，不再每个分类独占一行 -->
-      <view class="itemGrid" wx:if="{{validCount > 0}}">
+      <view class="itemGrid" wx:if="{{groups.length > 0}}">
         <block wx:for="{{groups}}" wx:key="key" wx:for-item="group">
           <view
             class="itemCell"
             wx:for="{{group.items}}"
             wx:key="id"
-            data-id="{{item.missing ? '' : item.id}}"
+            data-id="{{item.missing || item.invisible ? '' : item.id}}"
             bindtap="goItem"
           >
             <view class="itemThumbWrap">
               <image class="itemThumb" wx:if="{{item.image}}" src="{{item.image}}" mode="aspectFill" data-id="{{item.id}}" binderror="handleItemImageError" />
               <view class="itemThumb itemThumbMissing" wx:else>
-                <text class="itemMissing">{{item.missing ? '单品已删除' : '图片不可用'}}</text>
+                <text class="itemMissing">{{item.missing ? '单品已删除' : (item.invisible ? '衣橱未共享' : '图片不可用')}}</text>
               </view>
               <view class="itemRemove" wx:if="{{item.missing}}" data-id="{{item.id}}" catchtap="removeMissing">
                 <view class="itemRemoveIcon mw-icon mw-icon-close"></view>
               </view>
             </view>
-            <text class="itemName {{item.missing ? 'itemNameMissing' : ''}}">{{item.name}}</text>
+            <text class="itemName {{item.missing || item.invisible ? 'itemNameMissing' : ''}}">{{item.name}}</text>
             <text class="itemLabel" wx:if="{{item.label}}">{{item.label}}</text>
           </view>
         </block>
@@ -59,7 +59,7 @@
       <empty-state
         wx:else
         illustration="outfit-empty"
-        title="这套搭配的单品都已删除"
+        title="这套搭配还没有单品"
         action-text="编辑搭配"
         bind:action="goEdit"
       />

@@ -139,7 +139,7 @@ Page({
   handleSubmit() {
     if (this.data.submitting) return;
     const content = (this.data.content || '').trim();
-    if (content.length < CONTENT_MIN) {
+    if (countChars(content) < CONTENT_MIN) {
       wx.showToast({ title: '请至少输入 10 个字', icon: 'none' });
       return;
     }

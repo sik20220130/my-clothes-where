@@ -38,6 +38,24 @@
       </view>
     </view>
 
+    <view class="keptTip" wx:if="{{invisibleCount}}">
+      <text class="keptTipText">{{invisibleCount}} 件单品所在衣橱暂未共享，保存时会一并保留</text>
+    </view>
+    <view class="keptTip" wx:if="{{keptItems.length}}">
+      <text class="keptTipText">以下 {{keptItems.length}} 件单品保存时会一并保留</text>
+    </view>
+    <view class="keptStrip" wx:if="{{keptItems.length}}">
+      <view class="keptItem" wx:for="{{keptItems}}" wx:key="id">
+        <image class="keptThumbImage" wx:if="{{item.image}}" src="{{item.image}}" mode="aspectFill" />
+        <view class="keptThumb" wx:else>
+          <view class="keptThumbIcon mw-icon mw-icon-hanger"></view>
+        </view>
+        <view class="keptRemove" data-id="{{item.id}}" catchtap="removeKept">
+          <text class="keptRemoveText">移除</text>
+        </view>
+      </view>
+    </view>
+
     <view class="missingStrip" wx:if="{{missingItems.length}}">
       <view class="missingItem" wx:for="{{missingItems}}" wx:key="id">
         <view class="missingThumb">

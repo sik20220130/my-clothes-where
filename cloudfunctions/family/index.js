@@ -43,6 +43,19 @@ function text(value, max) {
     .slice(0, max);
 }
 
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+// 云开发事务冲突没有稳定的独立错误码，只能按错误文案识别；
+// 识别失败时宁可当作非冲突直接报错，也不要无意义地重复提交
+function isTransactionConflict(error) {
+  const message = String(
+    (error && (error.errMsg || error.message || error.errCode)) || ''
+  ).toLowerCase();
+  return message.indexOf('conflict') >= 0 || message.indexOf('冲突') >= 0;
+}
+
 function genInviteCode() {
   let code = '';
   for (let i = 0; i < 6; i += 1) {
@@ -323,13 +336,43 @@ async function join(openid, payload) {
     nickname: profile.nickname,
     avatar: profile.avatar
   };
-  family.members = (family.members || []).concat([member]);
-  await db
-    .collection(FAMILIES)
-    .doc(family._id)
-    .update({ data: { members: family.members, updatedAt: Date.now() } });
-  await ensureFamilyData(family);
-  return ok({ family: publicFamily(family, openid) });
+  // 人数、过期时间在事务内用最新文档复核：
+  // 若沿用事务外快照整份写回 members，并发加入时后写者会把先入者直接抹掉
+  const transaction = await db.startTransaction();
+  let latest;
+  try {
+    const snap = await transaction.collection(FAMILIES).doc(family._id).get();
+    latest = snap.data || {};
+    const latestMembers = Array.isArray(latest.members) ? latest.members : [];
+    if (latestMembers.some((item) => item && item.openid === openid)) {
+      await transaction.rollback();
+      return fail('ALREADY_IN_THIS', '你已在该家庭中');
+    }
+    if (latestMembers.length >= MAX_MEMBERS) {
+      await transaction.rollback();
+      return fail('FAMILY_FULL', '家庭人数已满');
+    }
+    if (Number(latest.inviteExpireAt) && Date.now() > Number(latest.inviteExpireAt)) {
+      await transaction.rollback();
+      return fail('EXPIRED', '邀请码已过期');
+    }
+    latest.members = latestMembers.concat([member]);
+    await transaction
+      .collection(FAMILIES)
+      .doc(family._id)
+      .update({ data: { members: latest.members, updatedAt: Date.now() } });
+    await transaction.commit();
+  } catch (error) {
+    try {
+      await transaction.rollback();
+    } catch (rollbackError) {
+      console.error('[Family] 加入家庭回滚失败:', rollbackError);
+    }
+    console.error('[Family] 加入家庭失败:', error);
+    throw error;
+  }
+  await ensureFamilyData(Object.assign({}, latest, { _id: family._id }));
+  return ok({ family: publicFamily(Object.assign({}, latest, { _id: family._id }), openid) });
 }
 
 // 退出/被移除时把「个人和家庭都显示」的搭配迁回本人个人文档
@@ -382,6 +425,37 @@ async function moveBothLooksToPersonal(family, openid) {
   return personal._id;
 }
 
+// 成员移除只在事务内基于最新数组重算：事务外快照可能缺少刚加入的成员，
+// 整份写回会把这些人一起抹掉；返回最新家庭文档供调用方组装响应
+async function removeMemberFromFamily(familyId, targetOpenid) {
+  const transaction = await db.startTransaction();
+  try {
+    const snap = await transaction.collection(FAMILIES).doc(familyId).get();
+    const latest = snap.data || {};
+    const current = Array.isArray(latest.members) ? latest.members : [];
+    const members = current.filter((member) => member && member.openid !== targetOpenid);
+    if (members.length === current.length) {
+      // 已被并发移出，不再产生写入，避免无谓的冲突
+      await transaction.rollback();
+      return Object.assign({}, latest, { members });
+    }
+    await transaction
+      .collection(FAMILIES)
+      .doc(familyId)
+      .update({ data: { members, updatedAt: Date.now() } });
+    await transaction.commit();
+    return Object.assign({}, latest, { members });
+  } catch (error) {
+    try {
+      await transaction.rollback();
+    } catch (rollbackError) {
+      console.error('[Family] 移除成员回滚失败:', rollbackError);
+    }
+    console.error('[Family] 移除成员失败:', error);
+    throw error;
+  }
+}
+
 async function leave(openid) {
   const family = await findFamilyByOpenid(openid);
   if (!family) return fail('NOT_IN_FAMILY', '你还没有加入家庭');
@@ -390,11 +464,7 @@ async function leave(openid) {
   }
   await moveOwnedWardrobesToPersonal(family, openid, Date.now());
   const dataDocId = await moveBothLooksToPersonal(family, openid);
-  const members = (family.members || []).filter((member) => member.openid !== openid);
-  await db
-    .collection(FAMILIES)
-    .doc(family._id)
-    .update({ data: { members, updatedAt: Date.now() } });
+  await removeMemberFromFamily(family._id, openid);
   return ok({ familyId: family.familyId, dataDocId });
 }
 
@@ -408,11 +478,10 @@ async function removeMember(openid, payload) {
   // 先迁回该成员创建的共享衣橱与「个人和家庭都显示」的搭配，再移除成员
   await moveOwnedWardrobesToPersonal(family, target, Date.now());
   await moveBothLooksToPersonal(family, target);
-  const members = (family.members || []).filter((member) => member.openid !== target);
-  await db
-    .collection(FAMILIES)
-    .doc(family._id)
-    .update({ data: { members, updatedAt: Date.now() } });
+  const after = await removeMemberFromFamily(family._id, target);
+  family.members = after
+    ? after.members
+    : (family.members || []).filter((member) => member.openid !== target);
   return ok({ family: publicFamily(family, openid) });
 }
 
@@ -745,15 +814,9 @@ async function pullData(openid) {
   });
 }
 
-async function pushData(openid, payload) {
-  const family = await findFamilyByOpenid(openid);
-  if (!family) return fail('NOT_IN_FAMILY', '你还没有加入家庭');
-  const self = memberOf(family, openid);
-  const isOwner = (self && self.role === 'owner') || family.ownerOpenid === openid;
-  const incoming = (payload && payload.state) || {};
-  const doc = await ensureFamilyData(family);
-  const now = Date.now();
-
+// 合并计算的全部输入都来自调用方传入的文档：调用方必须在事务内读取最新版本，
+// 否则事务外快照会回声式覆盖其他成员刚写入的数据
+function buildFamilyPatch(doc, incoming, openid, family, isOwner, now) {
   const currentWardrobes = doc.wardrobes || [];
   const currentLooks = doc.looks || [];
   const wardrobeMap = new Map(currentWardrobes.map((cabinet) => [cabinet.id, cabinet]));
@@ -832,40 +895,93 @@ async function pushData(openid, payload) {
     });
   const looks = mergeList(currentLooks, incomingLooks, tombstones.looks);
 
-  const totalAddedCount = Math.max(
-    Number(doc.totalAddedCount) || 0,
-    Number(incoming.totalAddedCount) || 0
-  );
-
-  const next = Object.assign({}, doc, {
+  return {
     items,
     wardrobes,
     looks,
     deleted: tombstones,
-    totalAddedCount,
-    updatedAt: now
-  });
-  delete next._openid;
-  delete next._id;
+    totalAddedCount: Math.max(
+      Number(doc.totalAddedCount) || 0,
+      Number(incoming.totalAddedCount) || 0
+    )
+  };
+}
 
-  await db.collection(DATA).doc(doc._id).update({ data: next });
+// 保存冲突重试次数：初次失败后最多再重试 2 次
+const PUSH_MAX_RETRIES = 2;
 
-  // 成员累计数按操作者单独记录，不影响他人等级与统计
-  const members = (family.members || []).map((member) => {
-    if (member.openid !== openid) return member;
-    return Object.assign({}, member, {
-      totalAddedCount: Math.max(
-        Number(member.totalAddedCount) || 0,
+async function pushData(openid, payload) {
+  const family = await findFamilyByOpenid(openid);
+  if (!family) return fail('NOT_IN_FAMILY', '你还没有加入家庭');
+  const incoming = (payload && payload.state) || {};
+  // 事务不支持 where 查询，先按 familyId 定位数据文档 _id，真正的读写都在事务内按 _id 完成
+  const doc = await ensureFamilyData(family);
+  let lastError = null;
+
+  for (let attempt = 0; attempt <= PUSH_MAX_RETRIES; attempt += 1) {
+    if (attempt > 0) await sleep(30 * attempt);
+    const now = Date.now();
+    const transaction = await db.startTransaction();
+    try {
+      const dataSnap = await transaction.collection(DATA).doc(doc._id).get();
+      const latest = dataSnap.data || {};
+      // 成员关系也会在保存期间变化（被移出/退出），权限与成员数一律以事务内最新文档为准
+      const familySnap = await transaction.collection(FAMILIES).doc(family._id).get();
+      const latestFamily = familySnap.data || {};
+      const latestMembers = Array.isArray(latestFamily.members) ? latestFamily.members : [];
+      const latestSelf = memberOf(latestFamily, openid);
+      if (!latestSelf) {
+        await transaction.rollback();
+        return fail('NOT_IN_FAMILY', '你还没有加入家庭');
+      }
+      const latestIsOwner =
+        latestSelf.role === 'owner' || latestFamily.ownerOpenid === openid;
+      const patch = buildFamilyPatch(
+        latest,
+        incoming,
+        openid,
+        latestFamily,
+        latestIsOwner,
+        now
+      );
+      const next = Object.assign({}, latest, patch, { updatedAt: now });
+      delete next._openid;
+      delete next._id;
+      await transaction.collection(DATA).doc(doc._id).update({ data: next });
+
+      // 只累加自己的计数；数值未增长时不写 members，减少与 join/leave 的写冲突
+      const ownCount = Math.max(
+        Number(latestSelf.totalAddedCount) || 0,
         Number(incoming.totalAddedCount) || 0
-      )
-    });
-  });
-  await db
-    .collection(FAMILIES)
-    .doc(family._id)
-    .update({ data: { members, updatedAt: now } });
-
-  return ok({ updatedAt: now });
+      );
+      if (ownCount !== (Number(latestSelf.totalAddedCount) || 0)) {
+        const members = latestMembers.map((member) =>
+          member && member.openid === openid
+            ? Object.assign({}, member, { totalAddedCount: ownCount })
+            : member
+        );
+        await transaction
+          .collection(FAMILIES)
+          .doc(family._id)
+          .update({ data: { members, updatedAt: now } });
+      }
+      await transaction.commit();
+      return ok({ updatedAt: now });
+    } catch (error) {
+      lastError = error;
+      try {
+        await transaction.rollback();
+      } catch (rollbackError) {
+        console.error('[Family] 保存回滚失败:', rollbackError);
+      }
+      if (!isTransactionConflict(error)) {
+        console.error('[Family] 保存失败:', error);
+        return fail('SERVER_ERROR', '操作失败，请稍后重试');
+      }
+    }
+  }
+  console.error('[Family] 保存事务冲突重试后仍失败:', lastError);
+  return fail('CONFLICT', '保存冲突，请稍后重试');
 }
 
 // 定时物理清理：墓碑与记录级已删除数据保留 30 天，到期后从共享文档移除

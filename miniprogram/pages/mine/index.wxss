@@ -235,7 +235,7 @@
 
 .sheetPanel {
   width: 100%;
-  padding: 32rpx 32rpx 56rpx;
+  padding: 32rpx 32rpx calc(32rpx + env(safe-area-inset-bottom));
   border-radius: 28rpx 28rpx 0 0;
   background: #ffffff;
   box-sizing: border-box;

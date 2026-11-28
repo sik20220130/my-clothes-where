@@ -41,7 +41,7 @@
         >
           <view class="allContent">
             <text class="allTitle">全部衣橱</text>
-            <text class="allSub">{{items.length}} 件单品</text>
+            <text class="allSub">{{itemsTotal}} 件单品</text>
           </view>
           <view class="cabinetCheck" wx:if="{{activeCabinet === 'all'}}">✓</view>
         </view>
@@ -52,7 +52,7 @@
           data-id="{{item.id}}"
           bindtap="selectCabinet"
         >
-          <image class="cabinetCover" wx:if="{{item.cover}}" src="{{item.cover}}" mode="aspectFit" />
+          <image class="cabinetCover" wx:if="{{item.cover}}" src="{{item.cover}}" mode="aspectFit" data-id="{{item.id}}" binderror="handleCoverError" />
           <image class="cabinetCover" wx:else src="/assets/wardrobe/default-cover-34.png" mode="aspectFit" />
           <view class="cabinetMask"></view>
           <view class="cabinetContent">
@@ -144,7 +144,7 @@
     />
 
     <empty-state
-      wx:elif="{{items.length === 0}}"
+      wx:elif="{{itemsTotal === 0}}"
       illustration="wardrobe-empty"
       title="衣橱还是空的"
       description="拍下第一件衣服，开始建立你的数字衣橱。"
@@ -172,7 +172,7 @@
 
     <view
       class="sampleBtn"
-      wx:if="{{items.length === 0 && activeZone === 'personal'}}"
+      wx:if="{{itemsTotal === 0 && activeZone === 'personal'}}"
       bindtap="handleLoadSample"
     >
       <text class="sampleBtnText">载入示例数据</text>

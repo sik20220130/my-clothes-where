@@ -201,6 +201,75 @@
 }
 
 /* 已删除单品占位（R46）：默认保留，可主动移除 */
+.keptTip {
+  margin-top: 24rpx;
+}
+
+.keptTipText {
+  font-size: 24rpx;
+  color: #7b5bd6;
+  line-height: 1.5;
+}
+
+.keptStrip {
+  display: flex;
+  flex-wrap: wrap;
+  margin-top: 16rpx;
+}
+
+.keptItem {
+  width: calc(33.33% - 10rpx);
+  box-sizing: border-box;
+  margin-right: 15rpx;
+  margin-bottom: 16rpx;
+  background: #ffffff;
+  border-radius: 12rpx;
+  overflow: hidden;
+  border: 2rpx solid #ece6f8;
+}
+
+.keptItem:nth-child(3n) {
+  margin-right: 0;
+}
+
+.keptThumb {
+  width: 100%;
+  height: 150rpx;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #f7f3ff;
+  color: #c9bfe8;
+}
+
+.keptThumbIcon {
+  width: 48rpx;
+  height: 48rpx;
+}
+
+.keptThumbImage {
+  width: 100%;
+  height: 150rpx;
+  display: block;
+}
+
+.keptRemove {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 64rpx;
+  border-top: 1rpx solid #f0ecfa;
+}
+
+.keptRemove:active {
+  opacity: 0.8;
+}
+
+.keptRemoveText {
+  font-size: 24rpx;
+  color: #7b5bd6;
+}
+
 .missingStrip {
   display: flex;
   flex-wrap: wrap;

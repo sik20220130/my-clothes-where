@@ -11,7 +11,8 @@ const cachedAccess = access.getCachedAccess();
 
 Page({
   data: {
-    items: [],
+    // 全量单品存在 this.items，模板只用总数，避免全量 setData
+    itemsTotal: 0,
     wardrobes: [],
     cabinetCounts: {},
     // filtered 仅保存当前页切片，全量结果存在 this.filteredAll
@@ -145,9 +146,10 @@ Page({
 
     const activeCabinet = this.data.activeCabinet;
     const cabinetExists = wardrobes.some((cabinet) => cabinet.id === activeCabinet);
+    this.items = items;
     this.setData(
       {
-        items,
+        itemsTotal: items.length,
         activeZone: state.activeZone || 'personal',
         hasFamily: state.hasFamily === true,
         activeCabinet: activeCabinet === 'all' || cabinetExists ? activeCabinet : 'all',
@@ -158,6 +160,16 @@ Page({
       },
       () => this.applyFilter(true)
     );
+  },
+
+  // 封面文件失效（如违规被移除）时回落默认封面，避免只留渐变遮罩
+  handleCoverError(event) {
+    const id = event.currentTarget.dataset.id;
+    this.setData({
+      wardrobes: this.data.wardrobes.map((cabinet) =>
+        cabinet.id === id ? Object.assign({}, cabinet, { cover: '' }) : cabinet
+      )
+    });
   },
 
   // 切换「我的衣橱 / 家庭衣橱」：清空筛选与批量态，写入全局视图
@@ -181,7 +193,8 @@ Page({
 
   // resetPage=true 时回到第 1 页；分页只切片，不改数据源
   applyFilter(resetPage) {
-    const { items, keyword, activeCategory, activeCabinet, favoriteOnly, activeSeason } = this.data;
+    const { keyword, activeCategory, activeCabinet, favoriteOnly, activeSeason } = this.data;
+    const items = this.items || [];
     const filtered = items.filter((item) => {
       const matchCabinet = activeCabinet === 'all' || item.wardrobeId === activeCabinet;
       const matchFavorite = !favoriteOnly || !!item.favorite;

@@ -15,6 +15,7 @@ Page({
     groups: [],
     validCount: 0,
     missingCount: 0,
+    invisibleCount: 0,
     countText: '',
     canDelete: true,
     showPrivacy: false
@@ -44,10 +45,23 @@ Page({
     const other = { key: 'other', label: '其他单品', items: [] };
     // 件数按有效单品统计，已删除的悬空引用单独计数
     const counts = countLookItems(look, pickerItems);
+    // 记录仍在但当前不可见（衣橱取消共享/被移出家庭）的单品单独计数，不计入已删除
+    let invisibleCount = 0;
 
     (look.itemIds || []).forEach((itemId) => {
       const item = byId.get(itemId);
       if (!item) {
+        if (store.isRecordExists('items', itemId)) {
+          other.items.push({
+            id: itemId,
+            name: '衣橱未共享',
+            image: '',
+            missing: false,
+            invisible: true
+          });
+          invisibleCount += 1;
+          return;
+        }
         other.items.push({ id: itemId, name: '单品已删除', image: '', missing: true });
         return;
       }
@@ -77,10 +91,14 @@ Page({
       pendingCover: look.syncState === 'pending' && !!look.cover,
       groups: visibleGroups,
       validCount: counts.validCount,
-      missingCount: counts.missingCount,
+      missingCount: counts.missingCount - invisibleCount,
+      invisibleCount,
       countText:
         `${counts.validCount} 件单品` +
-        (counts.missingCount > 0 ? ` · ${counts.missingCount} 件已删除` : '')
+        (counts.missingCount - invisibleCount > 0
+          ? ` · ${counts.missingCount - invisibleCount} 件已删除`
+          : '') +
+        (invisibleCount > 0 ? ` · ${invisibleCount} 件未共享` : '')
     });
   },
 

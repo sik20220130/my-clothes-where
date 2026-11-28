@@ -42,8 +42,10 @@ Component({
       this.triggerEvent('favorite', { item: this.data.item });
     },
 
+    // 图片加载失败：清空当前条目的 image，回落到模板里的无图占位
     handleImageError() {
-      console.error('[ClothingCard] 图片加载失败:', this.data.item.image);
+      console.warn('[ClothingCard] 图片加载失败:', this.data.item.image);
+      this.setData({ 'item.image': '' });
     }
   }
 });

@@ -11,6 +11,17 @@
   background: #f3eefb;
 }
 
+.imageFallback {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.imageFallbackText {
+  font-size: 28rpx;
+  color: #9c95b0;
+}
+
 .content {
   position: relative;
   margin-top: 24rpx;

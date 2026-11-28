@@ -217,7 +217,7 @@
 
 .detailBody {
   flex: 1;
-  padding: 8rpx 32rpx 48rpx;
+  padding: 8rpx 32rpx calc(48rpx + env(safe-area-inset-bottom));
   box-sizing: border-box;
 }
 

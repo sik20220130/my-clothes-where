@@ -13,6 +13,8 @@ Page({
     categoryIcon: '',
     cabinetName: '未分配',
     favorite: false,
+    // 主图加载失败时展示「图片不可用」占位
+    imageError: false,
     // 删除前提示：被搭配引用时展示自定义弹窗
     showDeleteModal: false,
     deleteTitle: '',
@@ -47,6 +49,7 @@ Page({
     this.setData({
       notFound: false,
       item,
+      imageError: false,
       seasonText,
       infoCompact,
       favorite: !!item.favorite,
@@ -165,6 +168,11 @@ Page({
     if (this.data.deleteLookCover !== FALLBACK_COVER) {
       this.setData({ deleteLookCover: FALLBACK_COVER });
     }
+  },
+
+  handleImageError() {
+    console.warn('[ClothingDetail] 主图加载失败:', this.data.item && this.data.item.image);
+    this.setData({ imageError: true });
   },
 
   noop() {},

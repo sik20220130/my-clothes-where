@@ -20,10 +20,10 @@ const CATEGORY_META = {
   accessory: { label: '配饰', icon: 'accessory' }
 };
 
-// 搭配槽位（R44）：上衣含裙装、包包独立成槽、配饰最多 3 件
+// 搭配槽位（R44）：下装含裙装、包包独立成槽、配饰最多 3 件
 const SLOT_LIST = [
-  { key: 'top', label: '上衣', icon: 'top', categories: ['top', 'dress'] },
-  { key: 'bottom', label: '下装', icon: 'bottom', categories: ['bottom'] },
+  { key: 'top', label: '上衣', icon: 'top', categories: ['top'] },
+  { key: 'bottom', label: '下装', icon: 'bottom', categories: ['bottom', 'dress'] },
   { key: 'outer', label: '外套', icon: 'outer', categories: ['outer'] },
   { key: 'bag', label: '包包', icon: 'bag', categories: ['bag'] },
   { key: 'shoes', label: '鞋履', icon: 'shoes', categories: ['shoes'] },

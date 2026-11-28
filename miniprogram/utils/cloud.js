@@ -43,6 +43,24 @@ function writeCache(userId, inWhitelist, isAdmin) {
   return cache;
 }
 
+// 只更新 userId：权限字段与权限时间戳只由 check/refreshAccess 的结果写入，
+// 避免首次安装时 ensureUserId 返回的 false 被当成有效权限缓存 60 秒
+function writeUserId(userId) {
+  if (!userId) return;
+  const cached = readCache();
+  try {
+    wx.setStorageSync(USER_ID_KEY, userId);
+    wx.setStorageSync(ACCESS_KEY, {
+      userId,
+      inWhitelist: cached.inWhitelist === true,
+      isAdmin: cached.isAdmin === true,
+      updatedAt: cached.updatedAt || 0
+    });
+  } catch (error) {
+    console.error('[Access] 保存用户 ID 失败:', error);
+  }
+}
+
 // 同步读取缓存：页面首帧直接使用，避免入口闪烁
 function getCachedAccess() {
   const cache = readCache();
@@ -103,8 +121,7 @@ function ensureUserId() {
   return call('ensureUserId')
     .then((data) => {
       if (data.userId) {
-        const cached = readCache();
-        writeCache(data.userId, cached.inWhitelist, cached.isAdmin);
+        writeUserId(data.userId);
         return data.userId;
       }
       return getCachedAccess().userId;

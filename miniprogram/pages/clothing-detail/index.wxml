@@ -10,7 +10,10 @@
   </block>
 
   <block wx:elif="{{item}}">
-    <image class="image" src="{{item.image}}" mode="aspectFit" />
+    <image class="image" wx:if="{{!imageError}}" src="{{item.image}}" mode="aspectFit" binderror="handleImageError" />
+    <view class="image imageFallback" wx:else>
+      <text class="imageFallbackText">图片不可用</text>
+    </view>
 
     <view class="content">
       <view class="card">
