@@ -14,7 +14,7 @@
     <swiper-item wx:for="{{cards}}" wx:key="page">
       <view class="card">
         <view class="shot">
-          <image class="shotImage" src="/assets/onboarding/{{item.shot}}" mode="aspectFill" />
+          <image class="shotImage" src="/assets/onboarding/{{item.shot}}" mode="widthFix" />
         </view>
 
         <view class="cardBody">

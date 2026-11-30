@@ -1,33 +1,48 @@
 const store = require('../../utils/store');
 
+// 引导卡片：截图位于 assets/onboarding，均为不含状态栏、导航栏和 tabBar 的 720×660 页面截图
 const CARDS = [
   {
     type: 'home',
     page: '首页',
-    shot: 'step-home.jpg',
+    shot: 'shot-home.jpg',
     title: '一眼看到衣橱概况',
     desc: '喜欢的搭配会出现在这里，点卡片直接进详情。'
   },
   {
     type: 'wardrobe',
     page: '衣橱',
-    shot: 'step-wardrobe.jpg',
+    shot: 'shot-wardrobe.jpg',
     title: '分类收纳，一搜就到',
-    desc: '按衣橱、分类、颜色筛选，输入名字或品牌，几秒找到想穿的那件。'
-  },
-  {
-    type: 'add',
-    page: '添加单品',
-    shot: 'step-add.jpg',
-    title: '拍一张，就入库',
-    desc: '拍照后填好名称、分类和衣橱就能保存，品牌和备注可以以后再补。'
+    desc: '按分类、季节筛选，输入名称、品牌或颜色，几秒找到想穿的那件。'
   },
   {
     type: 'look',
     page: '搭配',
-    shot: 'step-look.jpg',
+    shot: 'shot-look.jpg',
+    title: '喜欢的搭配，都在这里',
+    desc: '点右下角「+」新建一套搭配，点卡片可以查看详情。'
+  },
+  {
+    type: 'studio',
+    page: '搭配工坊',
+    shot: 'shot-studio.jpg',
     title: '搭好一套，直接出门',
     desc: '把常穿的单品组合成搭配保存下来，早上打开就能照着穿。'
+  },
+  {
+    type: 'lookDetail',
+    page: '搭配详情',
+    shot: 'shot-look-detail.jpg',
+    title: '一套搭配，件件看清',
+    desc: '封面、包含的每件单品和备注都在一起，还能随时更换封面。'
+  },
+  {
+    type: 'mine',
+    page: '我的',
+    shot: 'shot-mine.jpg',
+    title: '衣橱越满，等级越高',
+    desc: '这里能管理衣橱、邀请家人共享，喜欢的单品也集中在这里。'
   }
 ];
 
