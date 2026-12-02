@@ -1,0 +1,71 @@
+<view class="page">
+  <!-- 加载中：封面块 + 网格块的骨架，不显示假数据 -->
+  <block wx:if="{{status === 'loading'}}">
+    <view class="skeletonCover"></view>
+    <view class="content">
+      <view class="skeletonTitle"></view>
+      <view class="skeletonGrid">
+        <view class="skeletonCell" wx:for="{{[1, 2, 3]}}" wx:key="*this">
+          <view class="skeletonCellInner"></view>
+        </view>
+      </view>
+    </view>
+  </block>
+
+  <block wx:elif="{{status === 'ready'}}">
+    <view class="coverArea">
+      <image class="cover" src="{{cover}}" mode="aspectFill" binderror="handleCoverError" />
+    </view>
+
+    <view class="content">
+      <text class="title">{{title}}</text>
+
+      <!-- 不分组：全部单品一个 3 列网格 -->
+      <view class="itemGrid">
+        <view class="itemCell itemCellMissing" wx:for="{{items}}" wx:key="key" wx:for-item="item">
+          <view class="itemThumbWrap" wx:if="{{!item.missing}}" data-key="{{item.key}}" bindtap="goItem">
+            <image
+              class="itemThumb"
+              src="{{item.image}}"
+              mode="aspectFit"
+              data-key="{{item.key}}"
+              binderror="handleItemImageError"
+            />
+          </view>
+          <view class="itemThumbWrap" wx:else>
+            <view class="itemThumb itemThumbMissing">
+              <text class="itemMissing">单品已删除</text>
+            </view>
+          </view>
+          <text class="itemName {{item.missing ? 'itemNameMissing' : ''}}">{{item.name}}</text>
+          <text class="itemLabel" wx:if="{{item.label}}">{{item.label}}</text>
+        </view>
+      </view>
+    </view>
+
+    <view class="footerBar">
+      <view class="footerBtn" bindtap="goHome">
+        <text class="footerBtnText">去看看我的衣橱</text>
+      </view>
+    </view>
+  </block>
+
+  <!-- 整体失效：搭配被删除、取消分享或分享已过期 -->
+  <empty-state
+    wx:elif="{{status === 'expired'}}"
+    illustration="outfit-empty"
+    title="这套搭配已不存在"
+    description="可能是被删除、取消分享或分享已过期。"
+    action-text="去看看我的衣橱"
+    bind:action="goHome"
+  />
+
+  <!-- 加载失败 / 网络异常 -->
+  <empty-state
+    wx:else
+    illustration="outfit-empty"
+    title="{{message}}"
+    action-text="{{retryText}}"
+    bind:action="retry"
+  />
+</view>

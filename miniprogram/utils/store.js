@@ -34,6 +34,7 @@ const MAX_FILE_FAILS = 3;
 // 单次批量操作上限
 const BATCH_MAX = 200;
 const FAMILY_FUNCTION = 'family';
+const SHARE_FUNCTION = 'share';
 const ZONE_PERSONAL = 'personal';
 const ZONE_FAMILY = 'family';
 
@@ -725,6 +726,30 @@ function callFamily(action, data) {
     wx.cloud
       .callFunction({
         name: FAMILY_FUNCTION,
+        data: Object.assign({ action }, data || {})
+      })
+      .then((res) => {
+        const result = (res && res.result) || {};
+        if (result.code !== 0) {
+          const error = new Error(result.message || '操作失败，请稍后重试');
+          error.code = result.code;
+          throw error;
+        }
+        return result.data;
+      })
+  );
+}
+
+// 分享穿搭统一入口（R50）：快照只经云函数读写，客户端不直连 share_looks
+function callShare(action, data) {
+  if (!wx.cloud) {
+    return Promise.reject(new Error('云能力不可用'));
+  }
+  const ready = initializing ? Promise.resolve(true) : initPromise || init();
+  return ready.then(() =>
+    wx.cloud
+      .callFunction({
+        name: SHARE_FUNCTION,
         data: Object.assign({ action }, data || {})
       })
       .then((res) => {
@@ -1808,6 +1833,65 @@ function addItem(item) {
   }
 }
 
+// 批量新增（R26）：整批一次本地写入、一次同步；写入前备份，任一条写入失败则恢复备份并整批不落库
+// 每条按 id 幂等，返回本次新增条数
+function addItems(list) {
+  ensureZones();
+  const zone = writeZone();
+  const data = getZoneData(zone);
+  const backup = data.items;
+  const incoming = (list || []).map((item) => {
+    const next = touch(Object.assign({ syncState: 'synced' }, item));
+    delete next.favorite;
+    return next;
+  });
+  const incomingIds = new Set(incoming.map((item) => item.id));
+  const rest = backup.filter((current) => !incomingIds.has(current.id));
+  const added = incoming.filter((item) => !isSampleItemId(item.id) && !backup.some((current) => current.id === item.id)).length;
+  const personal = getZoneData(ZONE_PERSONAL);
+  const previousCount = personal.totalAddedCount;
+  try {
+    // 保持录入顺序：待确认列表第一条排在最前
+    data.items = incoming.slice().reverse().concat(rest);
+    if (added) {
+      personal.totalAddedCount = (Number(previousCount) || 0) + added;
+    }
+    persistZone(zone);
+    if (zone === ZONE_FAMILY && added) {
+      persistZone(ZONE_PERSONAL);
+    }
+  } catch (error) {
+    data.items = backup;
+    personal.totalAddedCount = previousCount;
+    throw error;
+  }
+  return added;
+}
+
+// 批量回填图片（R26）：图片上传结束后一次性替换，只保存一次
+function applyItemImages(updates) {
+  ensureZones();
+  const list = updates || [];
+  if (!list.length) return;
+  const byZone = { [ZONE_PERSONAL]: new Map(), [ZONE_FAMILY]: new Map() };
+  list.forEach((entry) => {
+    const zone = findRecordZone('items', entry.id);
+    if (zone && entry.image) byZone[zone].set(entry.id, entry.image);
+  });
+  [ZONE_PERSONAL, ZONE_FAMILY].forEach((zone) => {
+    if (!byZone[zone].size) return;
+    const data = getZoneData(zone);
+    let changed = false;
+    data.items = (data.items || []).map((item) => {
+      if (!byZone[zone].has(item.id)) return item;
+      changed = true;
+      const image = byZone[zone].get(item.id);
+      return Object.assign({}, item, { image, syncState: isLocalImagePath(image) ? 'pending' : 'synced' });
+    });
+    if (changed) persistZone(zone);
+  });
+}
+
 function updateItem(item) {
   ensureZones();
   const zone = findRecordZone('items', item.id) || activeZone;
@@ -2256,6 +2340,12 @@ function canDeleteLook(look) {
   if (!inFamily) return true;
   const membership = getMembership();
   return membership.familyRole === 'owner' || (!!selfOpenid && look.createdBy === selfOpenid);
+}
+
+// 分享发起人（R50）：仅搭配创建者，家庭搭配的管理员与普通成员均不可代分享
+function isLookCreator(look) {
+  if (!look || !selfOpenid) return false;
+  return look.createdBy === selfOpenid;
 }
 
 // 喜欢在前，组内按 updatedAt 倒序；个人视图额外合成「个人和家庭都显示」的搭配
@@ -3075,12 +3165,16 @@ module.exports = {
   getLookPickerItems,
   canChangeLookScope,
   canDeleteLook,
+  isLookCreator,
+  callShare,
   getPersonalOverview,
   getFamilyZoneState,
   getAllFavoriteItems,
   setProfile,
   getSortedItems,
   addItem,
+  addItems,
+  applyItemImages,
   updateItem,
   removeItem,
   toggleFavorite,

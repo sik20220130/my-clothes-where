@@ -346,8 +346,17 @@ Page({
     this.resetView();
   },
 
+  // 加载或导出之外的原因返回时通知上一页（批量导入据此跳过该张）
+  notifyCancel() {
+    const channel = this.getOpenerEventChannel && this.getOpenerEventChannel();
+    if (channel && channel.emit) {
+      channel.emit('cropCancel', {});
+    }
+  },
+
   // 取消：直接返回，不产生图片；编辑场景由上一页保留原图
   handleCancel() {
+    this.notifyCancel();
     wx.navigateBack();
   },
 

@@ -11,6 +11,7 @@
     "pages/add-clothing/index",
     "pages/clothing-detail/index",
     "pages/outfit-detail/index",
+    "pages/share-look/index",
     "pages/settings/index",
     "pages/onboarding/index",
     "pages/feedback/index",

@@ -1,0 +1,6 @@
+{
+  "navigationBarTitleText": "搭配预览",
+  "usingComponents": {
+    "empty-state": "/components/empty-state/index"
+  }
+}

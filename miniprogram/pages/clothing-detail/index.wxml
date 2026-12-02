@@ -1,5 +1,56 @@
-<view class="page">
-  <block wx:if="{{notFound}}">
+<view class="page {{shareMode ? 'pageShare' : ''}}">
+  <!-- 分享只读形态：仅图片、名称、分类、颜色、季节、品牌 -->
+  <block wx:if="{{shareMode}}">
+    <block wx:if="{{notFound}}">
+      <empty-state
+        illustration="item-missing"
+        title="单品不见了"
+        description="这件单品可能已经被删除"
+        action-text="返回"
+        bind:action="goBack"
+      />
+    </block>
+
+    <block wx:else>
+      <image
+        class="image"
+        wx:if="{{item.image && !imageError}}"
+        src="{{item.image}}"
+        mode="aspectFit"
+        binderror="handleImageError"
+      />
+      <view class="image imageFallback" wx:else>
+        <text class="imageFallbackText">图片不可用</text>
+      </view>
+
+      <view class="content">
+        <view class="card">
+          <view class="nameRow">
+            <text class="name">{{item.name}}</text>
+            <view class="categoryBadge" wx:if="{{categoryLabel}}">
+              <view class="categoryIcon mw-icon mw-icon-{{categoryIcon}}"></view>
+              <text class="categoryText">{{categoryLabel}}</text>
+            </view>
+          </view>
+          <text class="brand" wx:if="{{item.brand}}">{{item.brand}}</text>
+
+          <view class="infoRow" wx:if="{{seasonText || item.color}}">
+            <view class="infoItem infoItemSeason {{item.color ? '' : 'infoItemFlex'}}" wx:if="{{seasonText}}">
+              <text class="infoValue">{{seasonText}}</text>
+              <text class="infoLabel">季节</text>
+            </view>
+            <view class="infoDivider" wx:if="{{seasonText && item.color}}"></view>
+            <view class="infoItem infoItemColor" wx:if="{{item.color}}">
+              <text class="infoValue">{{item.color}}</text>
+              <text class="infoLabel">颜色</text>
+            </view>
+          </view>
+        </view>
+      </view>
+    </block>
+  </block>
+
+  <block wx:elif="{{notFound}}">
     <empty-state
       illustration="item-missing"
       title="单品不见了"

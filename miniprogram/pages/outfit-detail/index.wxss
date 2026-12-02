@@ -294,3 +294,43 @@
   font-weight: 600;
   color: #f53f3f;
 }
+
+/* 分享按钮：就绪后为原生 button（open-type="share"），重置默认样式 */
+.shareBtn {
+  margin: 0 20rpx 0 0;
+  padding: 0;
+  line-height: inherit;
+  background: #7b5bd6;
+}
+
+.shareBtn::after {
+  border: none;
+}
+
+.shareBtnText {
+  font-size: 30rpx;
+  font-weight: 600;
+  color: #ffffff;
+}
+
+/* 「取消分享」文字按钮：不挤压其余按钮 */
+.cancelShareBtn {
+  flex: 0 0 auto;
+  height: 88rpx;
+  min-width: 88rpx;
+  margin-right: 20rpx;
+  padding: 0 12rpx;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.cancelShareBtn:active {
+  opacity: 0.7;
+}
+
+.cancelShareText {
+  font-size: 26rpx;
+  color: #6b6480;
+  white-space: nowrap;
+}

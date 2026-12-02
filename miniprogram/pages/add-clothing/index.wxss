@@ -328,3 +328,375 @@
   font-size: 24rpx;
   color: #7b5bd6;
 }
+
+/* ---------- 新建态顶部工具行（R27 / R26） ---------- */
+.toolRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 24rpx;
+}
+
+.toolBtn {
+  display: flex;
+  align-items: center;
+  min-height: 88rpx;
+  padding: 0 24rpx;
+  border-radius: 48rpx;
+  background: #ffffff;
+  box-shadow: 0 2rpx 12rpx rgba(0, 0, 0, 0.08);
+  transition: all 0.25s ease;
+}
+
+.toolBtnRight {
+  margin-left: auto;
+}
+
+.toolBtn:active {
+  opacity: 0.85;
+  transform: scale(0.98);
+}
+
+.toolBtnIcon {
+  width: 32rpx;
+  height: 32rpx;
+  margin-right: 8rpx;
+  color: #7b5bd6;
+  flex-shrink: 0;
+}
+
+.toolBtnText {
+  font-size: 24rpx;
+  font-weight: 500;
+  color: #7b5bd6;
+  white-space: nowrap;
+}
+
+/* ---------- 待确认列表（R26） ---------- */
+.batchHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 20rpx;
+}
+
+.batchTitle {
+  font-size: 30rpx;
+  font-weight: 600;
+  color: #2b2440;
+}
+
+.batchProcessing {
+  font-size: 24rpx;
+  color: #7b5bd6;
+}
+
+.batchTools {
+  display: flex;
+}
+
+.batchToolBtn {
+  flex: 1;
+  height: 80rpx;
+  margin-right: 16rpx;
+  border-radius: 48rpx;
+  background: #f3eefb;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: all 0.25s ease;
+}
+
+.batchToolBtn:last-child {
+  margin-right: 0;
+}
+
+.batchToolBtn:active {
+  opacity: 0.85;
+}
+
+.batchToolBtnText {
+  font-size: 24rpx;
+  font-weight: 500;
+  color: #7b5bd6;
+}
+
+.batchCard {
+  padding: 24rpx 32rpx 16rpx;
+}
+
+.batchCardHead {
+  display: flex;
+  align-items: center;
+  margin-bottom: 8rpx;
+}
+
+.batchThumbWrap {
+  width: 72rpx;
+  height: 96rpx;
+  flex-shrink: 0;
+  border-radius: 8rpx;
+  background: #f7f4fc;
+  overflow: hidden;
+}
+
+.batchThumb {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  padding: 4rpx;
+  background: #f1ecfa;
+}
+
+.batchThumbEmpty {
+  background: #f7f4fc;
+  border: 2rpx dashed #d9d1ea;
+}
+
+.batchThumbEmptyText {
+  font-size: 18rpx;
+  line-height: 1.3;
+  color: #9c95b0;
+  text-align: center;
+}
+
+.batchHeadInputs {
+  flex: 1;
+  min-width: 0;
+  margin-left: 20rpx;
+}
+
+.batchHeadInputs .input {
+  height: 72rpx;
+  margin-bottom: 12rpx;
+}
+
+.batchRemove {
+  align-self: stretch;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  min-width: 88rpx;
+  margin: -8rpx -16rpx 0 0;
+  padding: 8rpx 16rpx;
+}
+
+.batchRemoveText {
+  font-size: 24rpx;
+  color: #9c95b0;
+}
+
+.batchFieldRow {
+  margin-top: 8rpx;
+  padding-top: 20rpx;
+  border-top: 1rpx solid #f1ecfa;
+}
+
+.batchFieldLabel {
+  display: block;
+  margin-bottom: 12rpx;
+  font-size: 24rpx;
+  font-weight: 600;
+  color: #2b2440;
+}
+
+.batchFieldRow .categoryChip {
+  margin-bottom: 12rpx;
+}
+
+.cabinetChipCreate {
+  border: 1rpx dashed rgba(123, 91, 214, 0.5);
+  background: #f9f6fe;
+  color: #7b5bd6;
+}
+
+.batchColorGrid {
+  display: flex;
+  flex-wrap: wrap;
+}
+
+.batchColorDot {
+  width: 56rpx;
+  height: 56rpx;
+  margin: 0 24rpx 16rpx 0;
+  border-radius: 999rpx;
+  border: 2rpx solid #ececf2;
+  box-sizing: border-box;
+  transition: all 0.15s ease;
+}
+
+.batchColorDotActive {
+  border: 3rpx solid #7b5bd6;
+  box-shadow: 0 0 0 4rpx rgba(123, 91, 214, 0.12);
+}
+
+.batchFieldRow .seasonChip {
+  margin-bottom: 12rpx;
+}
+
+.batchImageActions {
+  display: flex;
+  margin-top: 20rpx;
+}
+
+.batchImageBtn {
+  flex: 1;
+  height: 80rpx;
+  margin-right: 16rpx;
+  border-radius: 48rpx;
+  background: linear-gradient(135deg, #7b5bd6 0%, #a189ec 100%);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.batchImageBtn:last-child {
+  margin-right: 0;
+}
+
+.batchImageBtnText {
+  font-size: 26rpx;
+  font-weight: 500;
+  color: #ffffff;
+}
+
+.batchImageBtnGhost {
+  background: #f3eefb;
+}
+
+.batchImageBtnGhostText {
+  font-size: 26rpx;
+  font-weight: 500;
+  color: #7b5bd6;
+}
+
+/* ---------- 弹窗与底部弹层 ---------- */
+.dialogMask {
+  position: fixed;
+  left: 0;
+  right: 0;
+  top: 0;
+  bottom: 0;
+  z-index: 60;
+  background: rgba(20, 14, 36, 0.5);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 64rpx;
+}
+
+.dialog {
+  width: 100%;
+  padding: 48rpx 40rpx 32rpx;
+  border-radius: 24rpx;
+  background: #ffffff;
+  box-sizing: border-box;
+}
+
+.dialogTitle {
+  display: block;
+  margin-bottom: 16rpx;
+  font-size: 32rpx;
+  font-weight: 600;
+  color: #2b2440;
+  text-align: center;
+}
+
+.dialogDesc {
+  display: block;
+  margin-bottom: 40rpx;
+  font-size: 26rpx;
+  color: #6b6480;
+  text-align: center;
+}
+
+.dialogActions {
+  display: flex;
+}
+
+.dialogBtn {
+  flex: 1;
+  height: 88rpx;
+  border-radius: 44rpx;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.dialogBtnGhost {
+  margin-right: 20rpx;
+  background: #f3eefb;
+}
+
+.dialogBtnPrimary {
+  background: linear-gradient(135deg, #7b5bd6 0%, #a189ec 100%);
+}
+
+.dialogBtnGhostText {
+  font-size: 28rpx;
+  font-weight: 500;
+  color: #6b6480;
+}
+
+.dialogBtnPrimaryText {
+  font-size: 28rpx;
+  font-weight: 600;
+  color: #ffffff;
+}
+
+.sheet {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 61;
+  max-height: 70vh;
+  padding: 32rpx 32rpx calc(16rpx + env(safe-area-inset-bottom));
+  border-radius: 32rpx 32rpx 0 0;
+  background: #ffffff;
+  box-sizing: border-box;
+}
+
+.sheetTitle {
+  display: block;
+  margin-bottom: 16rpx;
+  font-size: 30rpx;
+  font-weight: 600;
+  color: #2b2440;
+  text-align: center;
+}
+
+.sheetList {
+  max-height: 46vh;
+}
+
+.sheetOption {
+  height: 96rpx;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-bottom: 1rpx solid #f1ecfa;
+}
+
+.sheetOptionText {
+  font-size: 28rpx;
+  color: #2b2440;
+}
+
+.sheetCancel {
+  height: 96rpx;
+  margin-top: 16rpx;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 48rpx;
+  background: #f7f4fc;
+}
+
+.sheetCancelText {
+  font-size: 28rpx;
+  color: #6b6480;
+}

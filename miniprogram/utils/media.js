@@ -26,23 +26,29 @@ function checkPrivacy() {
 }
 
 // 调用一次 chooseMedia，结果归一化
-function chooseOnce(sourceType) {
+function chooseOnce(sourceType, count) {
   return new Promise((resolve) => {
     if (!wx.chooseMedia) {
       resolve({ status: 'fail', error: { errMsg: 'chooseMedia 不可用' } });
       return;
     }
+    const limit = count > 1 ? count : 1;
     wx.chooseMedia({
-      count: 1,
+      count: limit,
       mediaType: ['image'],
       sourceType: Array.isArray(sourceType) ? sourceType : [sourceType],
       sizeType: ['compressed'],
       success(res) {
-        const file = res && res.tempFiles && res.tempFiles[0];
-        if (!file || !file.tempFilePath) {
+        const files = (res && res.tempFiles) || [];
+        if (!files.length || !files[0].tempFilePath) {
           resolve({ status: 'fail', error: { errMsg: 'empty tempFiles' } });
           return;
         }
+        if (limit > 1) {
+          resolve({ status: 'ok', files: files.filter((file) => file && file.tempFilePath) });
+          return;
+        }
+        const file = files[0];
         if (file.size && file.size > IMAGE_MAX_SIZE) {
           resolve({ status: 'tooLarge' });
           return;
@@ -80,9 +86,32 @@ function chooseImage(sourceType) {
   });
 }
 
+// 从相册批量选图（R26）：一次最多 count 张，返回 { status, files }
+// 单张超过体积上限的在返回前列出，由调用方逐张跳过
+function chooseImages(sourceType, count) {
+  return checkPrivacy().then((need) => {
+    if (need) {
+      return { status: 'needPrivacy', sourceType };
+    }
+    return chooseOnce(sourceType, count).then((result) => {
+      if (result.status !== 'ok') return result;
+      const files = [];
+      let tooLarge = 0;
+      result.files.forEach((file) => {
+        if (file.size && file.size > IMAGE_MAX_SIZE) {
+          tooLarge += 1;
+          return;
+        }
+        files.push(file);
+      });
+      return { status: 'ok', files, tooLarge };
+    });
+  });
+}
+
 // 用户点击「同意并继续」后继续选图：此时微信已记录同意，直接调用接口即可
-function chooseAfterAgree(sourceType) {
-  return chooseOnce(sourceType);
+function chooseAfterAgree(sourceType, count) {
+  return chooseOnce(sourceType, count);
 }
 
 // 统一失败提示：取消不提示；相册无权限时引导去设置
@@ -131,6 +160,7 @@ function notifyFailure(result, fallbackTitle) {
 
 module.exports = {
   chooseImage,
+  chooseImages,
   chooseAfterAgree,
   notifyFailure
 };

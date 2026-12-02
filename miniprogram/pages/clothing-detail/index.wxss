@@ -4,6 +4,11 @@
   background: #f7f4fc;
 }
 
+/* 分享只读形态没有底部操作栏 */
+.pageShare {
+  padding-bottom: 48rpx;
+}
+
 .image {
   width: 100%;
   height: 750rpx;

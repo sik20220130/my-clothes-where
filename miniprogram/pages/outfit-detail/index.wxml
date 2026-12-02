@@ -71,10 +71,27 @@
       </view>
     </view>
 
+    <!-- 底部操作区：编辑 → 分享 → 删除；「分享」「取消分享」仅创建者渲染 -->
     <view class="actionBar">
       <view class="actionBtn ghostBtn" bindtap="goEdit">
         <text class="ghostText">编辑</text>
       </view>
+      <block wx:if="{{canShare}}">
+        <button
+          class="actionBtn shareBtn"
+          wx:if="{{shareState === 'ready'}}"
+          open-type="share"
+          hover-class="none"
+        >
+          <text class="shareBtnText">分享</text>
+        </button>
+        <view class="actionBtn ghostBtn" wx:else bindtap="handleShareTap">
+          <text class="ghostText">分享</text>
+        </view>
+        <view class="cancelShareBtn" wx:if="{{shareState === 'ready'}}" bindtap="handleCancelShare">
+          <text class="cancelShareText">取消分享</text>
+        </view>
+      </block>
       <view class="actionBtn dangerBtn" wx:if="{{canDelete}}" bindtap="handleDelete">
         <text class="dangerText">删除</text>
       </view>

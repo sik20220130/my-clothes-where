@@ -1,127 +1,310 @@
 <view class="page">
-  <view class="block">
-    <text class="fieldLabel">单品照片</text>
-    <view class="imagePicker" bindtap="handleImageAreaTap">
-      <image class="imagePreview" wx:if="{{image}}" src="{{image}}" mode="aspectFit" binderror="handleImageError" />
-      <view class="imageEmpty" wx:else>
-        <view class="imageEmptyIcon">
-          <view class="imageEmptyGlyph mw-icon mw-icon-camera"></view>
+  <!-- 新建态顶部工具行：待确认列表非空时整体隐藏 -->
+  <view class="toolRow" wx:if="{{!isEditing && items.length === 0}}">
+    <view class="toolBtn" wx:if="{{hasLastItem}}" bindtap="copyLastItem">
+      <view class="toolBtnIcon mw-icon mw-icon-image"></view>
+      <text class="toolBtnText">复制上一件</text>
+    </view>
+    <view class="toolBtn toolBtnRight" bindtap="startBatch">
+      <view class="toolBtnIcon mw-icon mw-icon-image"></view>
+      <text class="toolBtnText">从相册批量选择</text>
+    </view>
+  </view>
+
+  <!-- 单件表单 -->
+  <block wx:if="{{items.length === 0}}">
+    <view class="block">
+      <text class="fieldLabel">单品照片</text>
+      <view class="imagePicker" bindtap="handleImageAreaTap">
+        <image class="imagePreview" wx:if="{{image}}" src="{{image}}" mode="aspectFit" binderror="handleImageError" />
+        <view class="imageEmpty" wx:else>
+          <view class="imageEmptyIcon">
+            <view class="imageEmptyGlyph mw-icon mw-icon-camera"></view>
+          </view>
+          <text class="imageEmptyText">拍下你的单品</text>
+          <text class="imageEmptyHint">直接调用相机拍摄衣物，会更清晰</text>
         </view>
-        <text class="imageEmptyText">拍下你的单品</text>
-        <text class="imageEmptyHint">直接调用相机拍摄衣物，会更清晰</text>
+      </view>
+      <view class="photoActions">
+        <view class="photoBtn" data-source="camera" bindtap="chooseImage">
+          <view class="photoBtnIcon mw-icon mw-icon-camera"></view>
+          <text class="photoBtnText">拍照</text>
+        </view>
+        <view class="photoBtn" data-source="album" bindtap="chooseImage">
+          <view class="photoBtnIcon mw-icon mw-icon-image"></view>
+          <text class="photoBtnText">从相册选择</text>
+        </view>
       </view>
     </view>
-    <view class="photoActions">
-      <view class="photoBtn" data-source="camera" bindtap="chooseImage">
-        <view class="photoBtnIcon mw-icon mw-icon-camera"></view>
-        <text class="photoBtnText">拍照</text>
+
+    <view class="block">
+      <text class="fieldLabel">单品名称</text>
+      <input
+        class="input"
+        value="{{name}}"
+        maxlength="20"
+        focus="{{nameFocus}}"
+        placeholder="例如：云朵针织开衫"
+        placeholder-class="placeholder"
+        bindinput="handleNameInput"
+      />
+    </view>
+
+    <view class="block">
+      <text class="fieldLabel">收纳到哪个衣橱</text>
+      <view class="cabinetRow">
+        <view
+          class="cabinetChip {{wardrobeId === item.id ? 'cabinetChipActive' : ''}}"
+          wx:for="{{wardrobes}}"
+          wx:key="id"
+          data-id="{{item.id}}"
+          bindtap="selectCabinet"
+        >{{item.name}}</view>
       </view>
-      <view class="photoBtn" data-source="album" bindtap="chooseImage">
-        <view class="photoBtnIcon mw-icon mw-icon-image"></view>
-        <text class="photoBtnText">从相册选择</text>
-      </view>
-    </view>
-  </view>
-
-  <view class="block">
-    <text class="fieldLabel">单品名称</text>
-    <input
-      class="input"
-      value="{{name}}"
-      maxlength="20"
-      placeholder="例如：云朵针织开衫"
-      placeholder-class="placeholder"
-      bindinput="handleNameInput"
-    />
-  </view>
-
-  <view class="block">
-    <text class="fieldLabel">收纳到哪个衣橱</text>
-    <view class="cabinetRow">
-      <view
-        class="cabinetChip {{wardrobeId === item.id ? 'cabinetChipActive' : ''}}"
-        wx:for="{{wardrobes}}"
-        wx:key="id"
-        data-id="{{item.id}}"
-        bindtap="selectCabinet"
-      >{{item.name}}</view>
-    </view>
-    <view class="cabinetEmpty" wx:if="{{wardrobes.length === 0}}" bindtap="goCreateCabinet">
-      <text class="cabinetEmptyText">{{noCabinetText}}</text>
-    </view>
-  </view>
-
-  <view class="block">
-    <text class="fieldLabel">分类</text>
-    <view class="categoryGrid">
-      <view
-        class="categoryChip {{category === item.key ? 'categoryChipActive' : ''}}"
-        wx:for="{{categories}}"
-        wx:key="key"
-        data-key="{{item.key}}"
-        bindtap="selectCategory"
-      >{{item.label}}</view>
-    </view>
-  </view>
-
-  <view class="block">
-    <text class="fieldLabel">颜色</text>
-    <text class="colorHint">选填，再点选中的颜色可取消</text>
-    <view class="colorGrid">
-      <view
-        class="colorItem {{colorIndex === index ? 'colorItemActive' : ''}}"
-        wx:for="{{colorOptions}}"
-        wx:key="name"
-        data-index="{{index}}"
-        bindtap="selectColor"
-      >
-        <view class="colorDot" style="background: {{item.hex}}"></view>
-        <text class="colorItemName {{colorIndex === index ? 'colorItemNameActive' : ''}}">{{item.name}}</text>
+      <view class="cabinetEmpty" wx:if="{{wardrobes.length === 0}}" bindtap="goCreateCabinet">
+        <text class="cabinetEmptyText">{{noCabinetText}}</text>
       </view>
     </view>
-    <text class="colorSelected" wx:if="{{hasColor}}">已选：{{colorName}}</text>
-  </view>
 
-  <view class="block">
-    <text class="fieldLabel">适合季节</text>
-    <view class="seasonRow">
-      <view
-        class="seasonChip {{item.active ? 'seasonChipActive' : ''}}"
-        wx:for="{{seasonOptions}}"
-        wx:key="name"
-        data-season="{{item.name}}"
-        bindtap="toggleSeason"
-      >{{item.name}}</view>
+    <view class="block">
+      <text class="fieldLabel">分类</text>
+      <view class="categoryGrid">
+        <view
+          class="categoryChip {{category === item.key ? 'categoryChipActive' : ''}}"
+          wx:for="{{categories}}"
+          wx:key="key"
+          data-key="{{item.key}}"
+          bindtap="selectCategory"
+        >{{item.label}}</view>
+      </view>
     </view>
-  </view>
 
-  <view class="block">
-    <text class="fieldLabel">品牌（选填）</text>
-    <input
-      class="input"
-      value="{{brand}}"
-      maxlength="20"
-      placeholder="记录品牌，便于搭配参考"
-      placeholder-class="placeholder"
-      bindinput="handleBrandInput"
-    />
-  </view>
+    <view class="block">
+      <text class="fieldLabel">颜色</text>
+      <text class="colorHint">选填，再点选中的颜色可取消</text>
+      <view class="colorGrid">
+        <view
+          class="colorItem {{colorIndex === index ? 'colorItemActive' : ''}}"
+          wx:for="{{colorOptions}}"
+          wx:key="name"
+          data-index="{{index}}"
+          bindtap="selectColor"
+        >
+          <view class="colorDot" style="background: {{item.hex}}"></view>
+          <text class="colorItemName {{colorIndex === index ? 'colorItemNameActive' : ''}}">{{item.name}}</text>
+        </view>
+      </view>
+      <text class="colorSelected" wx:if="{{hasColor}}">已选：{{colorName}}</text>
+    </view>
 
-  <view class="block">
-    <text class="fieldLabel">搭配备注（选填）</text>
-    <textarea
-      class="textarea"
-      value="{{note}}"
-      maxlength="60"
-      placeholder="例如：适合搭配牛仔裤，春秋常穿"
-      placeholder-class="placeholder"
-      bindinput="handleNoteInput"
-    />
-  </view>
+    <view class="block">
+      <text class="fieldLabel">适合季节</text>
+      <view class="seasonRow">
+        <view
+          class="seasonChip {{item.active ? 'seasonChipActive' : ''}}"
+          wx:for="{{seasonOptions}}"
+          wx:key="name"
+          data-season="{{item.name}}"
+          bindtap="toggleSeason"
+        >{{item.name}}</view>
+      </view>
+    </view>
+
+    <view class="block">
+      <text class="fieldLabel">品牌（选填）</text>
+      <input
+        class="input"
+        value="{{brand}}"
+        maxlength="20"
+        placeholder="记录品牌，便于搭配参考"
+        placeholder-class="placeholder"
+        bindinput="handleBrandInput"
+      />
+    </view>
+
+    <view class="block">
+      <text class="fieldLabel">搭配备注（选填）</text>
+      <textarea
+        class="textarea"
+        value="{{note}}"
+        maxlength="60"
+        placeholder="例如：适合搭配牛仔裤，春秋常穿"
+        placeholder-class="placeholder"
+        bindinput="handleNoteInput"
+      />
+    </view>
+  </block>
+
+  <!-- 待确认列表（批量模式） -->
+  <block wx:else>
+    <view class="block">
+      <view class="batchHead">
+        <text class="batchTitle">待确认（{{items.length}} 件）</text>
+        <text class="batchProcessing" wx:if="{{processing}}">{{processing}}</text>
+      </view>
+      <view class="batchTools">
+        <view class="batchToolBtn" bindtap="openWardrobeSheet">
+          <text class="batchToolBtnText">统一设置衣橱</text>
+        </view>
+        <view class="batchToolBtn" bindtap="openCategorySheet">
+          <text class="batchToolBtnText">统一设置分类</text>
+        </view>
+      </view>
+    </view>
+
+    <view class="block batchCard" id="batch-{{item.id}}" wx:for="{{items}}" wx:key="id">
+      <view class="batchCardHead">
+        <view class="batchThumbWrap" data-index="{{index}}" bindtap="previewBatchImage">
+          <image class="batchThumb" wx:if="{{item.image}}" src="{{item.image}}" mode="aspectFit" />
+          <view class="batchThumb batchThumbEmpty" wx:else>
+            <text class="batchThumbEmptyText">图片需重新选择</text>
+          </view>
+        </view>
+        <view class="batchHeadInputs">
+          <input
+            class="input"
+            value="{{item.name}}"
+            maxlength="20"
+            placeholder="单品名称"
+            placeholder-class="placeholder"
+            data-index="{{index}}"
+            bindinput="handleBatchNameInput"
+          />
+          <input
+            class="input"
+            value="{{item.brand}}"
+            maxlength="20"
+            placeholder="品牌（选填）"
+            placeholder-class="placeholder"
+            data-index="{{index}}"
+            bindinput="handleBatchBrandInput"
+          />
+        </view>
+        <view class="batchRemove" data-index="{{index}}" bindtap="removeBatchItem">
+          <text class="batchRemoveText">移除</text>
+        </view>
+      </view>
+
+      <view class="batchFieldRow">
+        <text class="batchFieldLabel">衣橱</text>
+        <view class="cabinetRow">
+          <view
+            class="cabinetChip {{item.wardrobeId === cabinet.id ? 'cabinetChipActive' : ''}}"
+            wx:for="{{wardrobes}}"
+            wx:for-item="cabinet"
+            wx:key="id"
+            data-index="{{index}}"
+            data-id="{{cabinet.id}}"
+            bindtap="selectBatchCabinet"
+          >{{cabinet.name}}</view>
+          <view class="cabinetChip cabinetChipCreate" data-index="{{index}}" bindtap="goCreateCabinet">
+            <text>新建衣橱 ›</text>
+          </view>
+        </view>
+      </view>
+
+      <view class="batchFieldRow">
+        <text class="batchFieldLabel">分类</text>
+        <view class="categoryGrid">
+          <view
+            class="categoryChip {{item.category === option.key ? 'categoryChipActive' : ''}}"
+            wx:for="{{categories}}"
+            wx:for-item="option"
+            wx:key="key"
+            data-index="{{index}}"
+            data-key="{{option.key}}"
+            bindtap="selectBatchCategory"
+          >{{option.label}}</view>
+        </view>
+      </view>
+
+      <view class="batchFieldRow">
+        <text class="batchFieldLabel">颜色（选填）</text>
+        <view class="batchColorGrid">
+          <view
+            class="batchColorDot {{item.colorIndex === colorIndex ? 'batchColorDotActive' : ''}}"
+            wx:for="{{colorOptions}}"
+            wx:for-item="color"
+            wx:for-index="colorIndex"
+            wx:key="name"
+            style="background: {{color.hex}}"
+            data-index="{{index}}"
+            data-color="{{colorIndex}}"
+            bindtap="selectBatchColor"
+          ></view>
+        </view>
+        <text class="colorSelected" wx:if="{{item.colorName}}">已选：{{item.colorName}}</text>
+      </view>
+
+      <view class="batchFieldRow">
+        <text class="batchFieldLabel">适合季节</text>
+        <view class="seasonRow">
+          <view
+            class="seasonChip {{option.active ? 'seasonChipActive' : ''}}"
+            wx:for="{{item.seasonOptions}}"
+            wx:for-item="option"
+            wx:key="name"
+            data-index="{{index}}"
+            data-season="{{option.name}}"
+            bindtap="toggleBatchSeason"
+          >{{option.name}}</view>
+        </view>
+      </view>
+
+      <view class="batchImageActions" wx:if="{{!item.image}}">
+        <view class="batchImageBtn" data-index="{{index}}" bindtap="retryBatchImage">
+          <text class="batchImageBtnText">重新裁切</text>
+        </view>
+        <view class="batchImageBtn batchImageBtnGhost" data-index="{{index}}" bindtap="removeBatchItem">
+          <text class="batchImageBtnGhostText">移除</text>
+        </view>
+      </view>
+    </view>
+  </block>
 
   <view class="saveBar">
-    <view class="saveBtn {{(!canSave || wardrobes.length === 0) ? 'saveBtnDisabled' : ''}}" bindtap="handleSave">
-      <text class="saveText">{{isEditing ? '保存修改' : saveText}}</text>
+    <view
+      class="saveBtn {{(!canSave || wardrobes.length === 0) && items.length === 0 ? 'saveBtnDisabled' : ''}}"
+      bindtap="handleSave"
+    >
+      <text class="saveText">{{items.length ? '保存 ' + items.length + ' 件' : (isEditing ? '保存修改' : saveText)}}</text>
+    </view>
+  </view>
+
+  <!-- 统一设置弹层 -->
+  <view class="dialogMask" wx:if="{{sheet}}" catchtap="closeSheet">
+    <view class="sheet" catchtap="noop">
+      <text class="sheetTitle">{{sheet.title}}</text>
+      <scroll-view scroll-y class="sheetList">
+        <view
+          class="sheetOption"
+          wx:for="{{sheet.options}}"
+          wx:key="key"
+          data-key="{{item.key}}"
+          bindtap="pickSheetOption"
+        >
+          <text class="sheetOptionText">{{item.label}}</text>
+        </view>
+      </scroll-view>
+      <view class="sheetCancel" bindtap="closeSheet">
+        <text class="sheetCancelText">取消</text>
+      </view>
+    </view>
+  </view>
+
+  <!-- 草稿恢复弹窗：必须选择，点击遮罩不关闭 -->
+  <view class="dialogMask" wx:if="{{showDraft}}" catchtap="noop">
+    <view class="dialog" catchtap="noop">
+      <text class="dialogTitle">发现未完成的录入</text>
+      <text class="dialogDesc">上次填写的内容还没有保存。</text>
+      <view class="dialogActions">
+        <view class="dialogBtn dialogBtnGhost" bindtap="handleDraftDiscard">
+          <text class="dialogBtnGhostText">放弃</text>
+        </view>
+        <view class="dialogBtn dialogBtnPrimary" bindtap="handleDraftResume">
+          <text class="dialogBtnPrimaryText">继续填写</text>
+        </view>
+      </view>
     </view>
   </view>
 

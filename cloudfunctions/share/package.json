@@ -1,0 +1,9 @@
+{
+  "name": "share",
+  "version": "1.0.0",
+  "description": "分享穿搭：生成搭配快照、只读读取、取消分享与过期清理",
+  "main": "index.js",
+  "dependencies": {
+    "wx-server-sdk": "~2.6.3"
+  }
+}
