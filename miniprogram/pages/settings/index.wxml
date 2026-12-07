@@ -106,6 +106,17 @@
   </view>
 
   <view class="group">
+    <view class="row rowLast {{exporting ? 'rowDisabled' : ''}}" bindtap="handleExportData">
+      <view class="rowIconWrap"><view class="rowIcon mw-icon mw-icon-export"></view></view>
+      <view class="rowText">
+        <text class="rowTitle">导出数据</text>
+        <text class="rowDesc">导出后可在单机版 App 中导入</text>
+      </view>
+      <text class="rowArrow">›</text>
+    </view>
+  </view>
+
+  <view class="group">
     <view class="row rowLast" bindtap="handleAbout">
       <view class="rowIconWrap"><view class="rowIcon mw-icon mw-icon-info"></view></view>
       <view class="rowText">
@@ -113,6 +124,33 @@
         <text class="rowDesc">版本信息与功能说明</text>
       </view>
       <text class="rowArrow">›</text>
+    </view>
+  </view>
+
+  <!-- R64 导出数据：确认 / 进度 / 隐私提示统一使用页内弹层 -->
+  <view class="exportMask" wx:if="{{exportDialog}}">
+    <view class="exportCard">
+      <text class="exportTitle">{{exportDialog.title}}</text>
+      <block wx:if="{{exportDialog.stage === 'progress'}}">
+        <text class="exportProgress">{{exportDialog.progress}}</text>
+      </block>
+      <block wx:else>
+        <text class="exportLine" wx:for="{{exportDialog.lines}}" wx:key="*this">{{item}}</text>
+      </block>
+      <view class="exportActions">
+        <view class="exportBtn exportBtnGhost" bindtap="handleExportCancel">
+          <text class="exportBtnGhostText">{{exportDialog.stage === 'progress' ? '取消导出' : '取消'}}</text>
+        </view>
+        <view class="exportBtn exportBtnGhost" wx:if="{{exportDialog.stage === 'confirm' && exportDialog.showTextOnly}}" bindtap="handleExportTextOnly">
+          <text class="exportBtnGhostText">仅导出文字</text>
+        </view>
+        <view class="exportBtn exportBtnPrimary" wx:if="{{exportDialog.stage === 'confirm' && exportDialog.showStart}}" bindtap="handleExportStart">
+          <text class="exportBtnPrimaryText">开始导出</text>
+        </view>
+        <view class="exportBtn exportBtnPrimary" wx:if="{{exportDialog.stage === 'privacy'}}" bindtap="handleExportShare">
+          <text class="exportBtnPrimaryText">去发送</text>
+        </view>
+      </view>
     </view>
   </view>
 

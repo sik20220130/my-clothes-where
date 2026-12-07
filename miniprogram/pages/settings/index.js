@@ -1,5 +1,6 @@
 const store = require('../../utils/store');
 const access = require('../../utils/cloud');
+const backup = require('../../utils/backup');
 
 Page({
   data: {
@@ -18,7 +19,21 @@ Page({
     whitelisted: false,
     showPrivacy: false,
     // 隐私协议与摄像头权限的真实状态
-    privacyDesc: '点击检查隐私协议与摄像头权限'
+    privacyDesc: '点击检查隐私协议与摄像头权限',
+    // R64 导出数据：入口置灰与页内弹层
+    exporting: false,
+    exportDialog: null
+  },
+
+  onLoad() {
+    this.pageAlive = true;
+  },
+
+  onUnload() {
+    this.pageAlive = false;
+    // 离开页面时取消进行中的导出，并清理分享面板取消后遗留的文件
+    this.exportCancelRequested = true;
+    backup.cleanupLastFile();
   },
 
   onShow() {
@@ -368,6 +383,189 @@ Page({
       },
       fail() {
         that.clearing = false;
+      }
+    });
+  },
+
+  // 导出数据（R64）：读取个人数据打包为 .mwbak，只读不修改云端数据
+  handleExportData() {
+    if (this.exporting) return;
+    if (typeof wx.shareFileMessage !== 'function') {
+      wx.showModal({
+        title: '提示',
+        content: '当前微信版本不支持导出，请升级微信后重试',
+        showCancel: false,
+        confirmText: '知道了'
+      });
+      return;
+    }
+    const summary = backup.getExportSummary();
+    if (!summary.hasData) {
+      wx.showToast({ title: '暂无可导出的数据', icon: 'none' });
+      return;
+    }
+    const lines = [
+      `将导出 ${summary.counts.wardrobes} 个衣橱、${summary.counts.items} 件单品、${summary.counts.looks} 套搭配`
+    ];
+    if (store.hasFamily()) {
+      lines.push('家庭衣橱与家庭搭配不会导出');
+    }
+    if (summary.overLimit) {
+      lines.push('图片较多，建议仅导出文字；图片可在 App 中重新添加');
+    }
+    const dialog = {
+      stage: 'confirm',
+      title: '导出个人数据',
+      lines,
+      progress: '',
+      // 超过 90MB 只提供「仅导出文字」与「取消」
+      showStart: !summary.overLimit,
+      showTextOnly: summary.imageCount > 0
+    };
+    // 无网络时不能下载图片，先引导仅导出文字
+    if (summary.imageCount > 0 && typeof wx.getNetworkType === 'function') {
+      wx.getNetworkType({
+        success: (res) => {
+          if (res && res.networkType === 'none') {
+            wx.showModal({
+              title: '提示',
+              content: '需要联网才能导出图片',
+              cancelText: '取消',
+              confirmText: '仅导出文字',
+              success: (result) => {
+                if (result.confirm) this.startExport(false);
+              }
+            });
+            return;
+          }
+          this.setData({ exportDialog: dialog });
+        },
+        fail: () => this.setData({ exportDialog: dialog })
+      });
+      return;
+    }
+    this.setData({ exportDialog: dialog });
+  },
+
+  // 开始导出：含图片或仅文字；进度在页内弹层展示，可取消
+  startExport(includeImages) {
+    if (this.exporting) return;
+    this.exporting = true;
+    this.exportCancelRequested = false;
+    this.exportResult = null;
+    this.setData({
+      exporting: true,
+      exportDialog: {
+        stage: 'progress',
+        title: '导出个人数据',
+        lines: [],
+        progress: includeImages ? '正在导出 0/0' : '正在导出',
+        showStart: false,
+        showTextOnly: false
+      }
+    });
+    backup
+      .exportBackup({
+        includeImages,
+        onProgress: (done, total) => {
+          if (!this.data.exportDialog || this.exportCancelRequested) return;
+          this.setData({ 'exportDialog.progress': `正在导出 ${done}/${total}` });
+        },
+        isCancelled: () => this.exportCancelRequested === true
+      })
+      .then((result) => {
+        this.exporting = false;
+        if (this.pageAlive === false) {
+          backup.cleanupLastFile();
+          return;
+        }
+        this.exportResult = result;
+        this.setData({ exporting: false, exportDialog: null });
+        if (includeImages && result.missingImages > 0) {
+          wx.showToast({
+            title: `有 ${result.missingImages} 张图片未能导出，其余数据已完成`,
+            icon: 'none'
+          });
+        }
+        if (includeImages) {
+          // 含图片时先提示妥善保管，确认后再调起微信文件分享
+          this.setData({
+            exportDialog: {
+              stage: 'privacy',
+              title: '导出个人数据',
+              lines: ['文件包含个人照片，请妥善保管'],
+              progress: '',
+              showStart: false,
+              showTextOnly: false
+            }
+          });
+          return;
+        }
+        this.shareBackup(result);
+      })
+      .catch((error) => {
+        this.exporting = false;
+        if (this.pageAlive === false) {
+          backup.cleanupLastFile();
+          return;
+        }
+        this.setData({ exporting: false, exportDialog: null });
+        if (error && error.code === 'CANCELLED') return;
+        console.error('[Settings] 导出数据失败:', error);
+        wx.showToast({ title: '导出失败，请重试', icon: 'none' });
+      });
+  },
+
+  // 取消：导出中置取消标记，等待打包流程清理；隐私确认前取消直接删除临时文件
+  handleExportCancel() {
+    if (!this.data.exportDialog) return;
+    const stage = this.data.exportDialog.stage;
+    if (stage === 'progress') {
+      this.exportCancelRequested = true;
+      this.setData({ 'exportDialog.progress': '正在取消' });
+      return;
+    }
+    this.setData({ exportDialog: null });
+    if (stage === 'privacy') {
+      backup.cleanupLastFile();
+    }
+  },
+
+  handleExportStart() {
+    this.setData({ exportDialog: null });
+    this.startExport(true);
+  },
+
+  handleExportTextOnly() {
+    this.setData({ exportDialog: null });
+    this.startExport(false);
+  },
+
+  handleExportShare() {
+    const result = this.exportResult;
+    this.setData({ exportDialog: null });
+    this.shareBackup(result);
+  },
+
+  // 调起微信文件分享：成功后可发送给文件传输助手保存
+  shareBackup(result) {
+    if (!result || !result.filePath) return;
+    wx.shareFileMessage({
+      filePath: result.filePath,
+      fileName: result.fileName,
+      success: () => {
+        wx.showToast({ title: '已导出，请发送给文件传输助手保存', icon: 'none' });
+        // 成功交付后清理本次文件；按路径清理，避免误删之后新生成的文件
+        const filePath = result.filePath;
+        setTimeout(() => backup.cleanupFile(filePath), 10000);
+      },
+      fail: (error) => {
+        const message = (error && error.errMsg) || '';
+        if (message.indexOf('cancel') >= 0) {
+          wx.showToast({ title: '已取消，可重新导出', icon: 'none' });
+          return;
+        }
+        wx.showToast({ title: '发送失败，请重试', icon: 'none' });
       }
     });
   },

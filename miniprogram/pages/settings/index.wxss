@@ -128,3 +128,101 @@
   font-size: 22rpx;
   color: #9c95b0;
 }
+
+/* R64 导出数据：导出中入口置灰 */
+.rowDisabled {
+  opacity: 0.5;
+}
+
+/* R64 导出数据页内弹层 */
+.exportMask {
+  position: fixed;
+  left: 0;
+  right: 0;
+  top: 0;
+  bottom: 0;
+  z-index: 100;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 60rpx;
+  background: rgba(20, 16, 34, 0.45);
+}
+
+.exportCard {
+  width: 100%;
+  padding: 40rpx 32rpx 32rpx;
+  border-radius: 24rpx;
+  background: #ffffff;
+  box-sizing: border-box;
+}
+
+.exportTitle {
+  display: block;
+  font-size: 32rpx;
+  font-weight: 600;
+  color: #2b2440;
+  text-align: center;
+}
+
+.exportLine {
+  display: block;
+  margin-top: 20rpx;
+  font-size: 26rpx;
+  line-height: 1.6;
+  color: #6b6480;
+  text-align: center;
+}
+
+.exportProgress {
+  display: block;
+  margin-top: 28rpx;
+  font-size: 28rpx;
+  color: #7b5bd6;
+  text-align: center;
+}
+
+.exportActions {
+  display: flex;
+  margin-top: 36rpx;
+}
+
+.exportBtn {
+  flex: 1;
+  height: 88rpx;
+  margin-right: 16rpx;
+  border-radius: 44rpx;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.exportBtn:last-child {
+  margin-right: 0;
+}
+
+.exportBtn:active {
+  opacity: 0.88;
+}
+
+.exportBtnGhost {
+  background: #f3eefb;
+}
+
+.exportBtnPrimary {
+  background: #7b5bd6;
+}
+
+.exportBtnGhostText {
+  font-size: 28rpx;
+  font-weight: 500;
+  color: #6b6480;
+  white-space: nowrap;
+}
+
+.exportBtnPrimaryText {
+  font-size: 28rpx;
+  font-weight: 600;
+  color: #ffffff;
+  white-space: nowrap;
+}

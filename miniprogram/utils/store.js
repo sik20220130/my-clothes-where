@@ -2052,6 +2052,19 @@ function getZoneItems(zone) {
   return (zones[key].items || []).slice();
 }
 
+// 导出数据（AR09）：仅个人区的原始记录与喜欢集合，家庭数据不进入备份文件
+function getPersonalBackupSource() {
+  ensureZones();
+  const data = getZoneData(ZONE_PERSONAL);
+  return {
+    wardrobes: (data.wardrobes || []).slice(),
+    items: (data.items || []).slice(),
+    looks: (data.looks || []).slice(),
+    itemFavorites: (data.itemFavorites || []).slice(),
+    lookFavorites: (data.lookFavorites || []).slice()
+  };
+}
+
 // 引用指定单品的全部搭配：跨两区去重统计，删除单品时用于提示
 function getLooksByItem(itemId) {
   ensureZones();
@@ -3150,6 +3163,7 @@ module.exports = {
   getItem,
   getZoneWardrobes,
   getZoneItems,
+  getPersonalBackupSource,
   getLooksByItem,
   addCabinet,
   updateCabinet,
