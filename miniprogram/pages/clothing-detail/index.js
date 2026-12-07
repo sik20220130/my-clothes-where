@@ -20,59 +20,15 @@ Page({
     deleteTitle: '',
     deleteLookCount: 0,
     deleteLookName: '',
-    deleteLookCover: '',
-    // 分享只读形态（R50）：无喜欢、编辑、转移、删除与备注
-    shareMode: false
+    deleteLookCover: ''
   },
 
   onLoad(options) {
-    if (options.mode === 'share') {
-      this.initShareMode();
-      return;
-    }
     this.setData({ id: options.id || '' });
   },
 
   onShow() {
-    // 只读形态的数据由预览页传入，不读取衣橱数据
-    if (this.shareMode) return;
     this.refresh();
-  },
-
-  // 分享只读形态：数据经 eventChannel 传入，不写入本地或云端
-  initShareMode() {
-    this.shareMode = true;
-    if (wx.hideShareMenu) wx.hideShareMenu();
-    this.setData({ shareMode: true });
-    const channel = this.getOpenerEventChannel && this.getOpenerEventChannel();
-    if (!channel || !channel.on) {
-      this.setData({ notFound: true });
-      return;
-    }
-    channel.on('shareItem', (payload) => this.renderShareItem(payload));
-  },
-
-  renderShareItem(item) {
-    if (!item || !item.name) {
-      this.setData({ notFound: true });
-      return;
-    }
-    const meta = CATEGORY_META[item.category];
-    const seasons = Array.isArray(item.seasons) ? item.seasons : [];
-    const seasonText = seasons.filter((season) => typeof season === 'string' && season).join('、');
-    this.setData({
-      notFound: false,
-      item: {
-        name: item.name,
-        image: item.image || '',
-        brand: item.brand || '',
-        color: item.color || ''
-      },
-      seasonText,
-      infoCompact: seasonText.length > 6 || String(item.color || '').length > 6,
-      categoryLabel: meta ? meta.label : '',
-      categoryIcon: meta ? meta.icon : ''
-    });
   },
 
   refresh() {

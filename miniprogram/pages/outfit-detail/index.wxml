@@ -71,32 +71,42 @@
       </view>
     </view>
 
-    <!-- 底部操作区：编辑 → 分享 → 删除；「分享」「取消分享」仅创建者渲染 -->
+    <!-- 底部操作区：编辑 → 生成分享图 → 删除 -->
     <view class="actionBar">
       <view class="actionBtn ghostBtn" bindtap="goEdit">
         <text class="ghostText">编辑</text>
       </view>
-      <block wx:if="{{canShare}}">
-        <button
-          class="actionBtn shareBtn"
-          wx:if="{{shareState === 'ready'}}"
-          open-type="share"
-          hover-class="none"
-        >
-          <text class="shareBtnText">分享</text>
-        </button>
-        <view class="actionBtn ghostBtn" wx:else bindtap="handleShareTap">
-          <text class="ghostText">分享</text>
-        </view>
-        <view class="cancelShareBtn" wx:if="{{shareState === 'ready'}}" bindtap="handleCancelShare">
-          <text class="cancelShareText">取消分享</text>
-        </view>
-      </block>
+      <view class="actionBtn shareBtn {{shareGenerating ? 'shareBtnBusy' : ''}}" bindtap="handleGenerateShare">
+        <text class="shareBtnText">{{shareGenerating ? '正在生成，请稍候' : '生成分享图'}}</text>
+      </view>
       <view class="actionBtn dangerBtn" wx:if="{{canDelete}}" bindtap="handleDelete">
         <text class="dangerText">删除</text>
       </view>
     </view>
   </block>
+
+  <!-- 分享图绘制画布：放在屏幕外，不参与页面布局与视觉 -->
+  <canvas type="2d" id="shareCanvas" class="shareCanvas"></canvas>
+
+  <!-- 分享图预览层（R50）：全屏、等比展示、支持双指缩放与拖动 -->
+  <view class="previewMask" wx:if="{{previewVisible}}">
+    <view class="previewHead">
+      <text class="previewTitle">分享图预览</text>
+    </view>
+    <movable-area class="previewArea">
+      <movable-view class="previewView" direction="all" scale scale-min="1" scale-max="4">
+        <image class="previewImage" src="{{previewPath}}" mode="aspectFit" />
+      </movable-view>
+    </movable-area>
+    <view class="previewActions">
+      <view class="previewBtn previewBtnGhost" bindtap="closePreview">
+        <text class="previewBtnGhostText">关闭</text>
+      </view>
+      <view class="previewBtn previewBtnPrimary {{saving ? 'previewBtnDisabled' : ''}}" bindtap="saveShareImage">
+        <text class="previewBtnPrimaryText">保存到相册</text>
+      </view>
+    </view>
+  </view>
 
   <privacy-popup
     show="{{showPrivacy}}"

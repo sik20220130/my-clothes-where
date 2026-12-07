@@ -295,42 +295,113 @@
   color: #f53f3f;
 }
 
-/* 分享按钮：就绪后为原生 button（open-type="share"），重置默认样式 */
+/* 「生成分享图」按钮：主色实心，生成中置灰禁用 */
 .shareBtn {
-  margin: 0 20rpx 0 0;
-  padding: 0;
-  line-height: inherit;
+  margin-right: 20rpx;
   background: #7b5bd6;
 }
 
-.shareBtn::after {
-  border: none;
+.shareBtnBusy {
+  opacity: 0.6;
 }
 
 .shareBtnText {
   font-size: 30rpx;
   font-weight: 600;
   color: #ffffff;
+  white-space: nowrap;
 }
 
-/* 「取消分享」文字按钮：不挤压其余按钮 */
-.cancelShareBtn {
-  flex: 0 0 auto;
+/* 分享图画布：移到屏幕外，不遮挡页面也不参与布局 */
+.shareCanvas {
+  position: fixed;
+  left: -9999px;
+  top: 0;
+  width: 1080px;
+  height: 1620px;
+}
+
+/* 分享图预览层（R50） */
+.previewMask {
+  position: fixed;
+  left: 0;
+  right: 0;
+  top: 0;
+  bottom: 0;
+  z-index: 60;
+  display: flex;
+  flex-direction: column;
+  background: #f5f2f8;
+}
+
+.previewHead {
+  padding: 32rpx 32rpx 16rpx;
+  text-align: center;
+}
+
+.previewTitle {
+  font-size: 32rpx;
+  font-weight: 600;
+  color: #2b2440;
+}
+
+.previewArea {
+  flex: 1;
+  width: 100%;
+  overflow: hidden;
+}
+
+.previewView {
+  width: 100%;
+  height: 100%;
+}
+
+.previewImage {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.previewActions {
+  display: flex;
+  padding: 20rpx 32rpx calc(20rpx + env(safe-area-inset-bottom));
+  background: #ffffff;
+}
+
+.previewBtn {
+  flex: 1;
   height: 88rpx;
-  min-width: 88rpx;
-  margin-right: 20rpx;
-  padding: 0 12rpx;
+  border-radius: 48rpx;
   display: flex;
   align-items: center;
   justify-content: center;
 }
 
-.cancelShareBtn:active {
-  opacity: 0.7;
+.previewBtn:active {
+  opacity: 0.88;
 }
 
-.cancelShareText {
-  font-size: 26rpx;
-  color: #6b6480;
-  white-space: nowrap;
+.previewBtnGhost {
+  margin-right: 20rpx;
+  background: #f3eefb;
+}
+
+.previewBtnGhostText {
+  font-size: 30rpx;
+  font-weight: 600;
+  color: #7b5bd6;
+}
+
+.previewBtnPrimary {
+  background: #7b5bd6;
+}
+
+.previewBtnPrimaryText {
+  font-size: 30rpx;
+  font-weight: 600;
+  color: #ffffff;
+}
+
+.previewBtnDisabled {
+  opacity: 0.6;
 }

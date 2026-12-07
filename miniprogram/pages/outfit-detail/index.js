@@ -3,14 +3,98 @@ const media = require('../../utils/media');
 const { pickLookCover, FALLBACK_COVER, countLookItems } = require('../../utils/look');
 const { SLOT_LIST, getSlotKeyForCategory } = require('../../utils/category');
 
-// 转发卡片标题：搭配名最多 16 个字符，空名（仅历史数据）显示「我的搭配」
-function shareTitleOf(name) {
-  const chars = Array.from(String(name == null ? '' : name).trim());
-  return (chars.length > 16 ? chars.slice(0, 16).join('') : chars.join('')) || '我的搭配';
+// R50 分享图：1080 × 1620（2:3），全程本地绘制，不联网、不写云端
+const SHARE_WIDTH = 1080;
+const SHARE_HEIGHT = 1620;
+const SHARE_PAD = 48;
+const SHARE_COVER_WIDTH = 640;
+const SHARE_COVER_HEIGHT = 800;
+const SHARE_CELL = 200;
+const SHARE_GAP = 20;
+const SHARE_MAX_ITEMS = 8;
+// 单品网格按槽位排列，裙装归入上衣槽（R50 规则 4）
+const SHARE_SLOT_ORDER = ['top', 'dress', 'bottom', 'outer', 'bag', 'shoes', 'accessory'];
+// 超过 3 秒未生成完成按失败处理
+const GENERATE_TIMEOUT_MS = 3000;
+
+function shareSlotRank(category) {
+  const index = SHARE_SLOT_ORDER.indexOf(category);
+  return index < 0 ? SHARE_SLOT_ORDER.length : index;
 }
 
-// 快照临时封面链接有效期为 1 小时，临近时重新获取
-const COVER_REFRESH_MS = 30 * 60 * 1000;
+// 搭配名：空名（仅历史数据）显示「我的搭配」
+function shareTitleOf(name) {
+  const text = String(name == null ? '' : name).trim();
+  return text || '我的搭配';
+}
+
+// 按最大宽度折行，超出最大行数时末行加省略号
+function wrapShareText(ctx, text, maxWidth, maxLines) {
+  const chars = Array.from(String(text == null ? '' : text));
+  const lines = [];
+  let current = '';
+  let index = 0;
+  for (; index < chars.length; index += 1) {
+    const next = current + chars[index];
+    if (current && ctx.measureText(next).width > maxWidth) {
+      lines.push(current);
+      current = chars[index];
+      if (lines.length === maxLines) break;
+    } else {
+      current = next;
+    }
+  }
+  if (lines.length < maxLines && current) lines.push(current);
+  if (index < chars.length) {
+    let last = lines[maxLines - 1] || '';
+    while (last && ctx.measureText(`${last}…`).width > maxWidth) {
+      last = Array.from(last).slice(0, -1).join('');
+    }
+    lines[maxLines - 1] = `${last}…`;
+  }
+  return lines.length ? lines.slice(0, maxLines) : [''];
+}
+
+function roundRectPath(ctx, x, y, width, height, radius) {
+  const r = Math.max(0, Math.min(radius, width / 2, height / 2));
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.arcTo(x + width, y, x + width, y + height, r);
+  ctx.arcTo(x + width, y + height, x, y + height, r);
+  ctx.arcTo(x, y + height, x, y, r);
+  ctx.arcTo(x, y, x + width, y, r);
+  ctx.closePath();
+}
+
+function fillRoundRect(ctx, x, y, width, height, radius, color) {
+  ctx.save();
+  roundRectPath(ctx, x, y, width, height, radius);
+  ctx.fillStyle = color;
+  ctx.fill();
+  ctx.restore();
+}
+
+// 等比铺满目标区域后居中裁切（等价于 aspectFill）
+function drawCoverImage(ctx, img, x, y, width, height) {
+  const scale = Math.max(width / img.width, height / img.height);
+  const drawWidth = img.width * scale;
+  const drawHeight = img.height * scale;
+  ctx.drawImage(
+    img,
+    x + (width - drawWidth) / 2,
+    y + (height - drawHeight) / 2,
+    drawWidth,
+    drawHeight
+  );
+}
+
+function drawRoundedCover(ctx, img, x, y, width, height, radius) {
+  ctx.save();
+  roundRectPath(ctx, x, y, width, height, radius);
+  ctx.clip();
+  drawCoverImage(ctx, img, x, y, width, height);
+  ctx.restore();
+}
 
 Page({
   data: {
@@ -28,35 +112,30 @@ Page({
     countText: '',
     canDelete: true,
     showPrivacy: false,
-    // 分享穿搭（R50）：仅创建者渲染分享入口
-    canShare: false,
-    // idle：未准备；preparing：后台生成中；ready：可转发；failed：生成失败
-    shareState: 'idle',
-    shareCover: FALLBACK_COVER
+    // R50 分享图：生成中、预览层与保存状态
+    shareGenerating: false,
+    previewVisible: false,
+    previewPath: '',
+    saving: false
   },
 
   onLoad(options) {
     this.alive = true;
     this.lookId = (options && options.id) || '';
-    // 冷启动直接进入本页时用户身份可能尚未就绪，就绪后补一次刷新以显示分享入口
-    const app = getApp();
-    const ready = app && app.globalData && app.globalData.readyPromise;
-    if (ready && ready.then) {
-      ready
-        .then(() => {
-          if (this.alive && this.shown) this.refresh();
-        })
-        .catch(() => {});
-    }
   },
 
   onUnload() {
     this.alive = false;
+    this.clearShareFile();
+    if (this.generateTimer) {
+      clearTimeout(this.generateTimer);
+      this.generateTimer = null;
+    }
   },
 
   onShow() {
     this.shown = true;
-    // 转发只经底部「分享」按钮发起，避免右上角菜单绕过创建者校验
+    // 分享图由页面内入口生成并保存到相册，不提供微信转发，隐藏右上角转发菜单
     if (wx.hideShareMenu) wx.hideShareMenu();
     this.refresh();
   },
@@ -111,7 +190,6 @@ Page({
       visibleGroups.push(other);
     }
 
-    this.shareTitle = shareTitleOf(look.name);
     this.setData({
       notFound: false,
       look: { id: look.id },
@@ -121,7 +199,6 @@ Page({
       cover: pickLookCover(look, pickerItems),
       favorite: look.favorite === true,
       canDelete: store.canDeleteLook(look),
-      canShare: store.isLookCreator(look),
       pendingCover: look.syncState === 'pending' && !!look.cover,
       groups: visibleGroups,
       validCount: counts.validCount,
@@ -134,97 +211,322 @@ Page({
           : '') +
         (invisibleCount > 0 ? ` · ${invisibleCount} 件未共享` : '')
     });
-    this.ensureShare();
   },
 
-  // ---------- 分享穿搭（R50） ----------
+  // ---------- 生成分享图（R50） ----------
 
-  // 进入详情页后在后台准备快照：已有未过期快照直接复用，不重新生成
-  ensureShare() {
-    if (!this.data.canShare || this.preparing) return;
-    const ready = this.data.shareState === 'ready';
-    if (ready && this.shareExpireAt - Date.now() > COVER_REFRESH_MS) return;
-    this.prepareShare();
-  },
+  handleGenerateShare() {
+    if (this.data.shareGenerating || !this.data.look) return;
+    this.generating = true;
+    this.generateAborted = false;
+    this.setData({ shareGenerating: true });
+    // 超过 3 秒未完成按失败处理，之后才完成的结果直接丢弃
+    this.generateTimer = setTimeout(() => {
+      if (!this.generating) return;
+      this.generateAborted = true;
+      this.generating = false;
+      this.generateTimer = null;
+      this.setData({ shareGenerating: false });
+      wx.showToast({ title: '生成失败，请重试', icon: 'none' });
+    }, GENERATE_TIMEOUT_MS);
 
-  prepareShare() {
-    if (this.preparing) return;
-    const lookId = this.lookId;
-    this.preparing = true;
-    this.setData({ shareState: 'preparing' });
-    store.callShare('prepare', { lookId }).then(
-      (data) => {
-        this.preparing = false;
-        // 用户已退出页面或切换了搭配：丢弃结果
-        if (!this.alive || lookId !== this.lookId) return;
-        this.shareId = data.shareId;
-        this.shareExpireAt = data.expireAt || 0;
-        this.setData({ shareState: 'ready', shareCover: data.coverUrl || FALLBACK_COVER });
+    this.buildShareImage().then(
+      (path) => {
+        this.finishGenerate();
+        if (this.generateAborted || !this.alive) return;
+        this.setData({ previewVisible: true, previewPath: path });
       },
       (error) => {
-        this.preparing = false;
+        this.finishGenerate();
         if (!this.alive) return;
-        console.warn('[OutfitDetail] 分享快照生成失败:', error && error.code, error && error.message);
-        this.setData({ shareState: 'failed' });
+        console.warn('[OutfitDetail] 生成分享图失败:', error);
+        wx.showToast({ title: '生成失败，请重试', icon: 'none' });
       }
     );
   },
 
-  // 快照未就绪时「分享」按钮不拉起转发
-  handleShareTap() {
-    if (this.data.shareState === 'preparing') {
-      wx.showToast({ title: '正在准备分享，请稍候', icon: 'none' });
-      return;
+  // 结束生成态：清掉超时定时器，恢复按钮可点
+  finishGenerate() {
+    this.generating = false;
+    if (this.generateTimer) {
+      clearTimeout(this.generateTimer);
+      this.generateTimer = null;
     }
-    // 刚取消分享或尚未开始准备时属于正常等待，只有失败态才提示重试
-    wx.showToast({
-      title: this.data.shareState === 'failed' ? '分享生成失败，请重试' : '正在准备分享，请稍候',
-      icon: 'none'
-    });
-    this.prepareShare();
+    if (this.alive) this.setData({ shareGenerating: false });
   },
 
-  onShareAppMessage() {
-    const ready = this.data.shareState === 'ready' && this.data.canShare && !!this.shareId;
-    return {
-      title: ready ? this.shareTitle : '魔法衣橱',
-      // 转发路径只携带 sid，不携带 lookId 与任何用户标识
-      path: ready ? `/pages/share-look/index?sid=${this.shareId}` : '/pages/index/index',
-      imageUrl: ready ? this.data.shareCover : FALLBACK_COVER
+  // 读取当前搭配 → 绘制 → 导出本地临时图片
+  buildShareImage() {
+    const look = store.getLook(this.lookId);
+    if (!look) return Promise.reject(new Error('搭配不存在'));
+    const pickerItems = store.getLookPickerItems();
+    const byId = new Map(pickerItems.map((item) => [item.id, item]));
+    // 只取仍存在的单品，按槽位顺序排列后最多 8 件
+    const source = (look.itemIds || [])
+      .map((id) => byId.get(id))
+      .filter((item) => !!item)
+      .sort((a, b) => shareSlotRank(a.category) - shareSlotRank(b.category));
+    const validIds = new Set(source.map((item) => item.id));
+    const removed = (look.itemIds || []).filter((id) => !validIds.has(id));
+    // 已删除的占位排在有效单品之后，保证网格前面都是可展示的图
+    const slots = source.concat(removed.map((id) => ({ id, missing: true }))).slice(0, SHARE_MAX_ITEMS);
+    const payload = {
+      title: shareTitleOf(look.name),
+      count: countLookItems(look, pickerItems).validCount,
+      items: slots
     };
+    const cover = pickLookCover(look, pickerItems);
+
+    return this.getShareCanvas()
+      .then((canvas) =>
+        this.loadShareImages(canvas, cover, payload.items).then((assets) => {
+          this.drawShareImage(canvas, assets, payload);
+          return this.exportShareImage(canvas);
+        })
+      );
   },
 
-  handleCancelShare() {
-    if (this.cancelling) return;
-    this.cancelling = true;
-    wx.showModal({
-      title: '取消分享？',
-      content: '取消后，已发出的分享将无法查看。',
-      confirmText: '取消分享',
-      cancelText: '暂不取消',
-      success: (res) => {
-        if (!res.confirm) {
-          this.cancelling = false;
+  getShareCanvas() {
+    if (this.shareCanvas) return Promise.resolve(this.shareCanvas);
+    return new Promise((resolve, reject) => {
+      wx.createSelectorQuery()
+        .in(this)
+        .select('#shareCanvas')
+        .fields({ node: true })
+        .exec((res) => {
+          const node = res && res[0] && res[0].node;
+          if (!node) {
+            reject(new Error('画布初始化失败'));
+            return;
+          }
+          node.width = SHARE_WIDTH;
+          node.height = SHARE_HEIGHT;
+          this.shareCanvas = node;
+          resolve(node);
+        });
+    });
+  },
+
+  loadShareImages(canvas, cover, items) {
+    const tasks = [this.loadCanvasImage(canvas, cover)].concat(
+      items.map((item) =>
+        item.missing || !item.image ? Promise.resolve(null) : this.loadCanvasImage(canvas, item.image)
+      )
+    );
+    return Promise.all(tasks).then((list) => ({ cover: list[0], images: list.slice(1) }));
+  },
+
+  // 云文件先下载为本地临时路径；包内资源与本地路径直接交给画布加载
+  loadCanvasImage(canvas, src) {
+    return this.resolveImageSrc(src).then((localPath) => {
+      if (!localPath) return null;
+      return new Promise((resolve) => {
+        const img = canvas.createImage();
+        img.onload = () => resolve(img);
+        img.onerror = () => resolve(null);
+        img.src = localPath;
+      });
+    });
+  },
+
+  resolveImageSrc(src) {
+    const value = String(src || '');
+    if (!value) return Promise.resolve('');
+    if (value.indexOf('cloud://') !== 0) return Promise.resolve(value);
+    return new Promise((resolve) => {
+      wx.cloud.downloadFile({
+        fileID: value,
+        success: (res) => resolve(res.tempFilePath || ''),
+        fail: () => resolve('')
+      });
+    });
+  },
+
+  drawShareImage(canvas, assets, payload) {
+    const ctx = canvas.getContext('2d');
+    const contentWidth = SHARE_WIDTH - SHARE_PAD * 2;
+    ctx.clearRect(0, 0, SHARE_WIDTH, SHARE_HEIGHT);
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fillRect(0, 0, SHARE_WIDTH, SHARE_HEIGHT);
+
+    // 搭配名：字号 56、行高 76、最多 2 行、居中
+    let y = SHARE_PAD;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = '#2B2340';
+    ctx.font = '600 56px sans-serif';
+    const lines = wrapShareText(ctx, payload.title, contentWidth, 2);
+    lines.forEach((line, index) => {
+      ctx.fillText(line, SHARE_WIDTH / 2, y + 38 + index * 76);
+    });
+    y += lines.length * 76;
+
+    // 件数小字：名称下 12、字号 32、居中
+    y += 12;
+    ctx.font = '32px sans-serif';
+    ctx.fillStyle = '#9C95B0';
+    ctx.fillText(`共 ${payload.count} 件单品`, SHARE_WIDTH / 2, y + 22);
+    y += 44;
+
+    // 封面：640 × 800 居中、圆角 24
+    y += 32;
+    const coverX = (SHARE_WIDTH - SHARE_COVER_WIDTH) / 2;
+    if (assets.cover) {
+      drawRoundedCover(ctx, assets.cover, coverX, y, SHARE_COVER_WIDTH, SHARE_COVER_HEIGHT, 24);
+    } else {
+      fillRoundRect(ctx, coverX, y, SHARE_COVER_WIDTH, SHARE_COVER_HEIGHT, 24, '#F2EFF7');
+    }
+    y += SHARE_COVER_HEIGHT + 32;
+
+    // 单品网格：4 列、每格 200、间距 20，末行左对齐
+    const gridWidth = SHARE_CELL * 4 + SHARE_GAP * 3;
+    const gridLeft = (SHARE_WIDTH - gridWidth) / 2;
+    payload.items.forEach((item, index) => {
+      const x = gridLeft + (index % 4) * (SHARE_CELL + SHARE_GAP);
+      const top = y + Math.floor(index / 4) * (SHARE_CELL + SHARE_GAP);
+      const img = assets.images[index];
+      if (item.missing) {
+        fillRoundRect(ctx, x, top, SHARE_CELL, SHARE_CELL, 0, '#F2EFF7');
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillStyle = '#9C95B0';
+        ctx.font = '24px sans-serif';
+        ctx.fillText('单品已删除', x + SHARE_CELL / 2, top + SHARE_CELL / 2);
+        return;
+      }
+      if (img) {
+        drawCoverImage(ctx, img, x, top, SHARE_CELL, SHARE_CELL);
+      } else {
+        // 图片读取失败：浅灰空块，不加文字
+        fillRoundRect(ctx, x, top, SHARE_CELL, SHARE_CELL, 0, '#F2EFF7');
+      }
+    });
+
+    // 右下角品牌小字
+    ctx.textAlign = 'right';
+    ctx.textBaseline = 'alphabetic';
+    ctx.fillStyle = '#C9C3D6';
+    ctx.font = '24px sans-serif';
+    ctx.fillText('魔法衣橱', SHARE_WIDTH - SHARE_PAD, SHARE_HEIGHT - SHARE_PAD);
+  },
+
+  exportShareImage(canvas) {
+    const targetPath = this.shareFilePath();
+    return new Promise((resolve, reject) => {
+      const run = () => {
+        wx.canvasToTempFilePath({
+          canvas,
+          x: 0,
+          y: 0,
+          width: SHARE_WIDTH,
+          height: SHARE_HEIGHT,
+          destWidth: SHARE_WIDTH,
+          destHeight: SHARE_HEIGHT,
+          fileType: 'jpg',
+          quality: 0.9,
+          success: (res) => {
+            // canvasToTempFilePath 不支持指定输出路径：先导出临时文件再转存为同名文件，
+            // 同一搭配重复生成会覆盖，不在本地累积副本
+            const fs = wx.getFileSystemManager();
+            fs.copyFile({
+              srcPath: res.tempFilePath,
+              destPath: targetPath,
+              success: () => {
+                fs.unlink({ filePath: res.tempFilePath, fail: () => {} });
+                resolve(targetPath);
+              },
+              fail: reject
+            });
+          },
+          fail: reject
+        });
+      };
+      if (canvas && typeof canvas.requestAnimationFrame === 'function') {
+        canvas.requestAnimationFrame(run);
+        return;
+      }
+      setTimeout(run, 16);
+    });
+  },
+
+  // 同一搭配固定同名文件，重复生成直接覆盖，不在本地累积副本
+  shareFilePath() {
+    const safeId = String(this.lookId || 'look').replace(/[^a-zA-Z0-9_-]/g, '');
+    return `${wx.env.USER_DATA_PATH}/share-${safeId}.jpg`;
+  },
+
+  closePreview() {
+    if (this.data.saving) return;
+    this.setData({ previewVisible: false, previewPath: '' });
+    this.clearShareFile();
+  },
+
+  clearShareFile() {
+    const path = this.data.previewPath || this.shareFilePath();
+    if (!path || !wx.env || path.indexOf(wx.env.USER_DATA_PATH) !== 0) return;
+    try {
+      wx.getFileSystemManager().unlink({ filePath: path, fail: () => {} });
+    } catch (error) {
+      // 文件可能已被清理，忽略
+    }
+  },
+
+  saveShareImage() {
+    if (this.data.saving || !this.data.previewPath) return;
+    this.saving = true;
+    this.setData({ saving: true });
+    const stop = () => {
+      this.saving = false;
+      this.setData({ saving: false });
+    };
+    wx.getSetting({
+      success: (setting) => {
+        const granted = setting.authSetting && setting.authSetting['scope.writePhotosAlbum'];
+        // 已拒绝过时不再重复弹系统框，直接引导去设置
+        if (granted === false) {
+          stop();
+          this.promptAlbumSetting();
           return;
         }
-        store.callShare('cancel', { lookId: this.lookId }).then(
-          () => {
-            this.cancelling = false;
-            if (!this.alive) return;
-            this.shareId = '';
-            this.shareExpireAt = 0;
-            // 不立即重新生成快照，用户再次点击「分享」时再准备
-            this.setData({ shareState: 'idle', shareCover: FALLBACK_COVER });
-            wx.showToast({ title: '已取消分享', icon: 'none' });
-          },
-          (error) => {
-            this.cancelling = false;
-            wx.showToast({ title: (error && error.message) || '操作失败，请稍后重试', icon: 'none' });
+        if (granted === true) {
+          this.writeToAlbum(stop);
+          return;
+        }
+        wx.authorize({
+          scope: 'scope.writePhotosAlbum',
+          success: () => this.writeToAlbum(stop),
+          fail: () => {
+            stop();
+            this.promptAlbumSetting();
           }
-        );
+        });
+      },
+      fail: () => this.writeToAlbum(stop)
+    });
+  },
+
+  writeToAlbum(stop) {
+    wx.saveImageToPhotosAlbum({
+      filePath: this.data.previewPath,
+      success: () => {
+        stop();
+        wx.showToast({ title: '已保存到相册', icon: 'none' });
       },
       fail: () => {
-        this.cancelling = false;
+        stop();
+        wx.showToast({ title: '保存失败，请重试', icon: 'none' });
+      }
+    });
+  },
+
+  promptAlbumSetting() {
+    wx.showModal({
+      title: '提示',
+      content: '需要相册权限才能保存图片',
+      confirmText: '去设置',
+      showCancel: false,
+      success: (res) => {
+        if (res.confirm && wx.openSetting) wx.openSetting({});
       }
     });
   },

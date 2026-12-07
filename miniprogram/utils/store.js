@@ -34,7 +34,6 @@ const MAX_FILE_FAILS = 3;
 // 单次批量操作上限
 const BATCH_MAX = 200;
 const FAMILY_FUNCTION = 'family';
-const SHARE_FUNCTION = 'share';
 const ZONE_PERSONAL = 'personal';
 const ZONE_FAMILY = 'family';
 
@@ -726,30 +725,6 @@ function callFamily(action, data) {
     wx.cloud
       .callFunction({
         name: FAMILY_FUNCTION,
-        data: Object.assign({ action }, data || {})
-      })
-      .then((res) => {
-        const result = (res && res.result) || {};
-        if (result.code !== 0) {
-          const error = new Error(result.message || '操作失败，请稍后重试');
-          error.code = result.code;
-          throw error;
-        }
-        return result.data;
-      })
-  );
-}
-
-// 分享穿搭统一入口（R50）：快照只经云函数读写，客户端不直连 share_looks
-function callShare(action, data) {
-  if (!wx.cloud) {
-    return Promise.reject(new Error('云能力不可用'));
-  }
-  const ready = initializing ? Promise.resolve(true) : initPromise || init();
-  return ready.then(() =>
-    wx.cloud
-      .callFunction({
-        name: SHARE_FUNCTION,
         data: Object.assign({ action }, data || {})
       })
       .then((res) => {
@@ -2342,12 +2317,6 @@ function canDeleteLook(look) {
   return membership.familyRole === 'owner' || (!!selfOpenid && look.createdBy === selfOpenid);
 }
 
-// 分享发起人（R50）：仅搭配创建者，家庭搭配的管理员与普通成员均不可代分享
-function isLookCreator(look) {
-  if (!look || !selfOpenid) return false;
-  return look.createdBy === selfOpenid;
-}
-
 // 喜欢在前，组内按 updatedAt 倒序；个人视图额外合成「个人和家庭都显示」的搭配
 function getSortedLooks() {
   const favSet = favoriteLookSet();
@@ -3165,8 +3134,6 @@ module.exports = {
   getLookPickerItems,
   canChangeLookScope,
   canDeleteLook,
-  isLookCreator,
-  callShare,
   getPersonalOverview,
   getFamilyZoneState,
   getAllFavoriteItems,
