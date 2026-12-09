@@ -10,6 +10,8 @@ const IMAGE_MAX_BYTES = 5 * 1024 * 1024;
 const ESTIMATE_PER_IMAGE = 800 * 1024;
 const SIZE_LIMIT = 90 * 1024 * 1024;
 const BACKUP_PREFIX = '魔法衣橱数据-';
+// 实际文件路径使用 ASCII，避免部分安卓机分享时无法识别中文路径；聊天中仍显示中文文件名
+const FILE_PREFIX = 'magic-wardrobe-';
 const TEMP_DATA_PREFIX = 'backup-data-';
 
 let lastBackupPath = '';
@@ -167,19 +169,39 @@ function openZip(filePath) {
   let stamp = null;
   const entries = [];
 
-  const write = (bytes) =>
-    new Promise((resolve, reject) => {
-      fs.write({
-        fd,
-        data: toArrayBuffer(bytes),
-        position: offset,
-        success: () => {
-          offset += bytes.byteLength;
+  // 真机 fs.write 可能只写入部分字节，按 bytesWritten 续写直到完整
+  const write = (bytes) => {
+    const buffer = toArrayBuffer(bytes);
+    const total = buffer.byteLength;
+    let written = 0;
+    const step = () =>
+      new Promise((resolve, reject) => {
+        if (written >= total) {
+          offset += total;
           resolve();
-        },
-        fail: reject
+          return;
+        }
+        fs.write({
+          fd,
+          data: written ? buffer.slice(written) : buffer,
+          position: offset + written,
+          success: (res) => {
+            const count =
+              res && typeof res.bytesWritten === 'number'
+                ? res.bytesWritten
+                : total - written;
+            if (count <= 0) {
+              reject(new Error('文件写入失败'));
+              return;
+            }
+            written += count;
+            step().then(resolve, reject);
+          },
+          fail: reject
+        });
       });
-    });
+    return step();
+  };
 
   return new Promise((resolve, reject) => {
     fs.open({
@@ -318,23 +340,34 @@ function cleanupLastFile() {
   unlink(path);
 }
 
-// 按具体路径清理：延迟清理时避免误删之后新生成的文件
-function cleanupFile(filePath) {
-  if (!filePath) return;
-  if (lastBackupPath === filePath) lastBackupPath = '';
-  unlink(filePath);
-}
-
 // 清理历史遗留的备份临时文件（只匹配本功能自己的文件名）
+// 只删除 10 分钟前的文件，避免误删微信仍在上传的最近一次分享
 function cleanStaleFiles() {
   const fs = wx.getFileSystemManager();
+  const now = Date.now();
   fs.readdir({
     dirPath: wx.env.USER_DATA_PATH,
     success: (res) => {
       (res.files || []).forEach((name) => {
-        if (name.indexOf(BACKUP_PREFIX) === 0 || name.indexOf(TEMP_DATA_PREFIX) === 0) {
-          unlink(`${wx.env.USER_DATA_PATH}/${name}`);
+        if (
+          name.indexOf(BACKUP_PREFIX) !== 0 &&
+          name.indexOf(FILE_PREFIX) !== 0 &&
+          name.indexOf(TEMP_DATA_PREFIX) !== 0
+        ) {
+          return;
         }
+        const filePath = `${wx.env.USER_DATA_PATH}/${name}`;
+        fs.stat({
+          path: filePath,
+          success: (stat) => {
+            const mtime = Number(stat && stat.mtime) * 1000;
+            // 仅删除能确认已超过 10 分钟的文件，避免误删刚生成或仍在上传的文件
+            if (mtime && now - mtime > 10 * 60 * 1000) {
+              unlink(filePath);
+            }
+          },
+          fail: () => {}
+        });
       });
     },
     fail: () => {}
@@ -609,12 +642,13 @@ function exportBackup(options) {
   const includeImages = config.includeImages !== false;
   const isCancelled = config.isCancelled || (() => false);
   cleanStaleFiles();
-  cleanupLastFile();
+  // 不删除上一次已交付的文件（微信可能仍在上传）；仅解除引用，交给 10 分钟清理兜底
+  lastBackupPath = '';
 
   const exportedAt = new Date();
   const timestamp = exportedAt.getTime();
   const fileName = `${BACKUP_PREFIX}${formatStamp(exportedAt)}.mwbak`;
-  const zipPath = `${wx.env.USER_DATA_PATH}/${fileName}`;
+  const zipPath = `${wx.env.USER_DATA_PATH}/${FILE_PREFIX}${timestamp}.mwbak`;
   const dataPath = `${wx.env.USER_DATA_PATH}/${TEMP_DATA_PREFIX}${timestamp}.json`;
   const source = prepareSource();
   const sources = collectImageSources(source);
@@ -655,6 +689,5 @@ function exportBackup(options) {
 module.exports = {
   exportBackup,
   getExportSummary,
-  cleanupLastFile,
-  cleanupFile
+  cleanupLastFile
 };

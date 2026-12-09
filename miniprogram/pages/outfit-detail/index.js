@@ -7,10 +7,11 @@ const { SLOT_LIST, getSlotKeyForCategory } = require('../../utils/category');
 const SHARE_WIDTH = 1080;
 const SHARE_HEIGHT = 1620;
 const SHARE_PAD = 48;
-const SHARE_COVER_WIDTH = 640;
-const SHARE_COVER_HEIGHT = 800;
-const SHARE_CELL = 200;
+const SHARE_COVER_WIDTH = 400;
+const SHARE_COVER_HEIGHT = 500;
+const SHARE_CELL = 220;
 const SHARE_GAP = 20;
+const SHARE_COLUMNS = 3;
 const SHARE_MAX_ITEMS = 8;
 // 单品网格按槽位排列，裙装归入上衣槽（R50 规则 4）
 const SHARE_SLOT_ORDER = ['top', 'dress', 'bottom', 'outer', 'bag', 'shoes', 'accessory'];
@@ -368,7 +369,7 @@ Page({
     ctx.fillText(`共 ${payload.count} 件单品`, SHARE_WIDTH / 2, y + 22);
     y += 44;
 
-    // 封面：640 × 800 居中、圆角 24
+    // 封面：400 × 500 居中、圆角 24
     y += 32;
     const coverX = (SHARE_WIDTH - SHARE_COVER_WIDTH) / 2;
     if (assets.cover) {
@@ -378,12 +379,15 @@ Page({
     }
     y += SHARE_COVER_HEIGHT + 32;
 
-    // 单品网格：4 列、每格 200、间距 20，末行左对齐
-    const gridWidth = SHARE_CELL * 4 + SHARE_GAP * 3;
+    // 单品网格：3 列、每格 220、间距 20，末行左对齐
+    const gridWidth =
+      SHARE_CELL * SHARE_COLUMNS + SHARE_GAP * (SHARE_COLUMNS - 1);
     const gridLeft = (SHARE_WIDTH - gridWidth) / 2;
     payload.items.forEach((item, index) => {
-      const x = gridLeft + (index % 4) * (SHARE_CELL + SHARE_GAP);
-      const top = y + Math.floor(index / 4) * (SHARE_CELL + SHARE_GAP);
+      const x =
+        gridLeft + (index % SHARE_COLUMNS) * (SHARE_CELL + SHARE_GAP);
+      const top =
+        y + Math.floor(index / SHARE_COLUMNS) * (SHARE_CELL + SHARE_GAP);
       const img = assets.images[index];
       if (item.missing) {
         fillRoundRect(ctx, x, top, SHARE_CELL, SHARE_CELL, 0, '#F2EFF7');

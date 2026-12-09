@@ -147,8 +147,11 @@
         <view class="exportBtn exportBtnPrimary" wx:if="{{exportDialog.stage === 'confirm' && exportDialog.showStart}}" bindtap="handleExportStart">
           <text class="exportBtnPrimaryText">开始导出</text>
         </view>
-        <view class="exportBtn exportBtnPrimary" wx:if="{{exportDialog.stage === 'privacy'}}" bindtap="handleExportShare">
+        <view class="exportBtn exportBtnPrimary" wx:if="{{exportDialog.stage === 'privacy' || exportDialog.stage === 'delivery'}}" bindtap="handleExportShare">
           <text class="exportBtnPrimaryText">去发送</text>
+        </view>
+        <view class="exportBtn exportBtnPrimary" wx:if="{{exportDialog.stage === 'retry'}}" bindtap="handleExportShare">
+          <text class="exportBtnPrimaryText">重试</text>
         </view>
       </view>
     </view>

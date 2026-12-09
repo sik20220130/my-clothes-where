@@ -31,9 +31,8 @@ Page({
 
   onUnload() {
     this.pageAlive = false;
-    // 离开页面时取消进行中的导出，并清理分享面板取消后遗留的文件
+    // 离开页面时取消进行中的导出；已生成的文件可能仍被微信上传，不在此删除，下次导出时统一清理
     this.exportCancelRequested = true;
-    backup.cleanupLastFile();
   },
 
   onShow() {
@@ -453,6 +452,7 @@ Page({
     this.exporting = true;
     this.exportCancelRequested = false;
     this.exportResult = null;
+    this.textOnlyDelivery = false;
     this.setData({
       exporting: true,
       exportDialog: {
@@ -501,7 +501,18 @@ Page({
           });
           return;
         }
-        this.shareBackup(result);
+        // 仅文字也必须由用户点击后再调起分享（微信限制只能在点击行为中调用）
+        this.textOnlyDelivery = true;
+        this.setData({
+          exportDialog: {
+            stage: 'delivery',
+            title: '导出个人数据',
+            lines: ['已导出，请发送给文件传输助手保存'],
+            progress: '',
+            showStart: false,
+            showTextOnly: false
+          }
+        });
       })
       .catch((error) => {
         this.exporting = false;
@@ -526,7 +537,7 @@ Page({
       return;
     }
     this.setData({ exportDialog: null });
-    if (stage === 'privacy') {
+    if (stage === 'privacy' || stage === 'delivery' || stage === 'retry') {
       backup.cleanupLastFile();
     }
   },
@@ -544,6 +555,7 @@ Page({
   handleExportShare() {
     const result = this.exportResult;
     this.setData({ exportDialog: null });
+    // setData 不打断同步调用栈，仍处于用户点击行为内
     this.shareBackup(result);
   },
 
@@ -554,10 +566,12 @@ Page({
       filePath: result.filePath,
       fileName: result.fileName,
       success: () => {
-        wx.showToast({ title: '已导出，请发送给文件传输助手保存', icon: 'none' });
-        // 成功交付后清理本次文件；按路径清理，避免误删之后新生成的文件
-        const filePath = result.filePath;
-        setTimeout(() => backup.cleanupFile(filePath), 10000);
+        // 仅文字模式已在交付弹层展示同一条文案，避免重复提示
+        if (!this.textOnlyDelivery) {
+          wx.showToast({ title: '已导出，请发送给文件传输助手保存', icon: 'none' });
+        }
+        this.textOnlyDelivery = false;
+        // 分享成功后微信可能仍在上传文件，不在短时间内删除；下次导出时清理
       },
       fail: (error) => {
         const message = (error && error.errMsg) || '';
@@ -565,7 +579,18 @@ Page({
           wx.showToast({ title: '已取消，可重新导出', icon: 'none' });
           return;
         }
-        wx.showToast({ title: '发送失败，请重试', icon: 'none' });
+        console.error('[Settings] 分享备份文件失败:', message);
+        // 失败后保留文件，用户可在弹层内点击重试，仍在点击行为中调起分享
+        this.setData({
+          exportDialog: {
+            stage: 'retry',
+            title: '导出个人数据',
+            lines: ['发送失败，请重试'],
+            progress: '',
+            showStart: false,
+            showTextOnly: false
+          }
+        });
       }
     });
   },
